@@ -1,0 +1,470 @@
+import { html, useState, useMemo, useAsync, useEffect, useRef, rpc, q, sb, vnd, num, fmtDate, fmtDateTime, dayStart, displayName, initials, isAdmin, can, attempt, toast,
+  Modal, Field, MoneyInput, Loading, UNITS, app, DAY, Tag, dealKindLabel, dealRemaining, ProductImg, uploadProductImage,
+  catTree, catPath, matchCat, CategoryChips, CategorySelect, allRows, QrIcon } from '../lib.js'
+import { DealForm } from './deals.js'
+import { XlsxSheet } from '../xlsx.js'
+import { useProductSearch } from '../product-search.js'
+import { useCatalog } from '../catalog.js'
+import { CameraScanner, beep } from './pos.js'
+import { DetailsCard, DetailsBulk } from './product-details.js'
+
+/** Ô nhập mã có nút 📷 quét bằng camera. Máy quét cầm tay thì chỉ cần bấm vào ô rồi quét. */
+function ScanInput({ value, onChange, onScanned, title = 'Quét mã vạch', disabled = false }) {
+  const [open, setOpen] = useState(false)
+  return html`<div class="row" style="flex-wrap:nowrap;gap:6px">
+    <input class="grow" style="min-width:0" value=${value} disabled=${disabled} inputmode="text" autocapitalize="characters"
+      onInput=${(e) => onChange(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); if (e.target.value.trim()) { beep(); onScanned?.(e.target.value.trim()) } } }} />
+    <button type="button" class="soft qr-btn" title="Quét mã vạch bằng camera" aria-label="Quét mã vạch" disabled=${disabled} onClick=${() => setOpen(true)}><${QrIcon} /></button>
+    ${open && html`<${CameraScanner} title=${title} onClose=${() => setOpen(false)} onDetected=${(code) => { setOpen(false); onChange(code); onScanned?.(code) }} />`}
+  </div>`
+}
+
+/** Chụp ảnh bằng webcam (máy tính). Điện thoại dùng thẳng camera của máy qua ô chọn ảnh có "capture" */
+export function PhotoCapture({ onClose, onShot }) {
+  const videoRef = useRef(null)
+  const [err, setErr] = useState('')
+  const [facing, setFacing] = useState('environment')
+  useEffect(() => {
+    let stream = null, alive = true
+    navigator.mediaDevices?.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false })
+      .then((s) => { if (!alive) { s.getTracks().forEach((t) => t.stop()); return } stream = s; videoRef.current.srcObject = s; videoRef.current.play().catch(() => {}) })
+      .catch((e) => setErr(e?.name === 'NotAllowedError' ? 'Chưa được cấp quyền camera. Hãy cho phép camera trong trình duyệt.' : e?.name === 'NotFoundError' ? 'Máy này không có camera.' : (e?.message || 'Không mở được camera')))
+    if (!navigator.mediaDevices?.getUserMedia) setErr('Trình duyệt không hỗ trợ camera (cần HTTPS).')
+    return () => { alive = false; stream?.getTracks().forEach((t) => t.stop()) }
+  }, [facing])
+  function shoot() {
+    const v = videoRef.current
+    if (!v?.videoWidth) return
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight
+    c.getContext('2d').drawImage(v, 0, 0)
+    c.toBlob((b) => b && onShot(new File([b], 'chup-' + Date.now() + '.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.92)
+  }
+  return html`<${Modal} title="Chụp ảnh sản phẩm" onClose=${onClose}>
+    <div class="col camera-scanner">
+      <div class="camera-view"><video ref=${videoRef} playsInline muted></video></div>
+      ${err && html`<div class="bad small">${err}</div>`}
+      <div class="row"><button type="button" class="ghost" onClick=${() => setFacing(facing === 'environment' ? 'user' : 'environment')}>🔄 Đổi camera</button>
+        <button type="button" disabled=${!!err} onClick=${shoot}>📸 Chụp</button></div>
+    </div>
+  <//>`
+}
+
+/** Ô đơn vị tính: gõ tùy ý, hoặc bấm một gợi ý bên dưới (Chai, Tuýp, Hộp…) */
+function UnitInput({ value, onChange }) {
+  const v = String(value || '')
+  const low = v.trim().toLowerCase()
+  // Đang gõ: đưa gợi ý khớp lên trước; ô trống: hiện tất cả
+  const sugg = low ? [...UNITS.filter((u) => u.toLowerCase().startsWith(low)), ...UNITS.filter((u) => !u.toLowerCase().startsWith(low))] : UNITS
+  return html`<div class="unit-input">
+    <input value=${v} placeholder="Gõ đơn vị hoặc chọn gợi ý" maxlength="50" onInput=${(e) => onChange(e.target.value)} />
+    <div class="unit-sugg">${sugg.map((u) => html`<button type="button" class=${u.toLowerCase() === low ? 'on' : ''} onClick=${() => onChange(u)}>${u}</button>`)}</div>
+  </div>`
+}
+
+/** Báo nếu mã đã thuộc sản phẩm khác (tránh tạo trùng) */
+async function warnIfCodeUsed(code, productId) {
+  const c = String(code || '').trim()
+  if (!c || !/^[\w.-]+$/.test(c)) return
+  try {
+    const [ps, us] = await Promise.all([
+      q(sb.from('products').select('id,name').or(`sku.ilike.${c},barcode.eq.${c}`).limit(3)),
+      q(sb.from('product_units').select('product_id,unit_name').or(`sku.ilike.${c},barcode.eq.${c}`).eq('active', true).limit(3))
+    ])
+    const other = ps.find((x) => Number(x.id) !== Number(productId))
+    const otherUnit = us.find((x) => Number(x.product_id) !== Number(productId))
+    if (other) toast(`Mã ${c} đã dùng cho sản phẩm "${other.name}". Kiểm tra lại để không tạo trùng.`, true)
+    else if (otherUnit) toast(`Mã ${c} đã dùng cho đơn vị "${otherUnit.unit_name}" của một sản phẩm khác.`, true)
+  } catch { /* mất mạng: bỏ qua kiểm tra */ }
+}
+
+const ROWS = 60      // vẽ dần từng đợt khi cuộn tới cuối, vẽ cả nghìn dòng một lúc làm điện thoại đứng hình
+function MoreOnScroll({ onMore }) {
+  const ref = useRef()
+  useEffect(() => {
+    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) onMore() }, { rootMargin: '900px 0px' })
+    io.observe(ref.current)
+    return () => io.disconnect()
+  }, [])
+  return html`<button ref=${ref} class="ghost" style="width:100%" onClick=${onMore}>Xem thêm</button>`
+}
+
+export function Products() {
+  const [term, setTerm] = useState('')
+  const [cat, setCat] = useState({ group: 'all', child: null })
+  const [editing, setEditing] = useState(null)
+  const [openId, setOpenId] = useState(null)
+  const [managingCats, setManagingCats] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [bulkDetails, setBulkDetails] = useState(false)
+  const { data, fresh, error, reload } = useCatalog()
+  const find = useProductSearch(data?.products)
+  const { list, related } = useMemo(() => {
+    if (!data) return { list: [], related: [] }
+    const tree = catTree(data.cats)
+    const inCat = (p) => matchCat(tree, cat, p.category_id)
+    if (!term.trim()) return { list: data.products.filter(inCat), related: [] }
+    const r = find(term)
+    return { list: r.direct.filter(inCat), related: r.related.filter((p) => p.active && inCat(p)).slice(0, 40) }
+  }, [data, find, term, cat])
+
+  const tree = useMemo(() => catTree(data?.cats), [data])
+  const packs = useMemo(() => {                         // đơn vị hộp / thùng của từng sản phẩm
+    const m = new Map()
+    for (const u of data?.units || []) if (!u.is_base && Number(u.conversion_factor) > 1) { const id = Number(u.product_id); m.has(id) ? m.get(id).push(u) : m.set(id, [u]) }
+    return m
+  }, [data])
+  const [limit, setLimit] = useState(ROWS)
+  useEffect(() => setLimit(ROWS), [term, cat])
+
+  async function exportProducts() {
+    if (!data) return
+    setExporting(true)
+    try {
+      const sheet = new XlsxSheet('Danh mục sản phẩm')
+      const headers = ['Mã SKU', 'Tên sản phẩm', 'Phân loại / Dung tích', 'Thương hiệu', 'Xuất xứ', 'Danh mục', 'Đơn vị tồn gốc', 'Mã vạch', 'Đơn vị cùng loại (quy đổi; SKU; mã vạch; giá)', 'Thuộc tính', 'Giá bán']
+      if (can('cost')) headers.push('Giá vốn')
+      headers.push('Tồn kho', 'Tồn tối thiểu', 'Theo dõi HSD', 'Trạng thái', 'Mô tả', 'Ảnh')
+      const head = sheet.style({ bold: true, hAlign: 'center', wrap: true, border: true })
+      const text = sheet.style({ border: true, wrap: true })
+      const number = sheet.style({ hAlign: 'right', border: true })
+      const tree = catTree(data.cats)
+      const widths = [18, 34, 24, 22, 18, 30, 18, 22, 58, 36, 16]
+      if (can('cost')) widths.push(16)
+      widths.push(14, 16, 14, 16, 40, 42)
+      headers.forEach((name, i) => { sheet.text(1, i + 1, name, head); sheet.width(i + 1, widths[i] || 18) })
+      list.forEach((p, idx) => {
+        const row = idx + 2
+        const units = data.units.filter((u) => Number(u.product_id) === Number(p.id))
+        const unitText = units.map((u) => `${u.unit_name} ×${u.conversion_factor} ${p.unit || ''}; ${u.sku}; ${u.barcode}; ${u.sale_price}`).join(' | ')
+        const attrText = (Array.isArray(p.attributes) ? p.attributes : []).map((a) => `${a.name}: ${a.value}`).join(' | ')
+        const values = [p.sku, p.name, p.variant || '', p.brand || '', p.origin || '', catPath(tree, p.category_id) || 'Sản phẩm khác', p.unit || '', p.barcode || '', unitText, attrText]
+        values.forEach((value, col) => sheet.text(row, col + 1, String(value ?? ''), text))
+        let col = 11
+        sheet.number(row, col++, Number(p.sale_price || 0), number)
+        if (can('cost')) sheet.number(row, col++, Number(p.cost_price || 0), number)
+        sheet.number(row, col++, Number(p.stock || 0), number)
+        sheet.number(row, col++, Number(p.min_stock || 0), number)
+        sheet.text(row, col++, p.track_expiry ? 'Có' : 'Không', text)
+        sheet.text(row, col++, p.active ? 'Đang kinh doanh' : 'Ngừng bán', text)
+        sheet.text(row, col++, p.description || '', text)
+        sheet.text(row, col, p.image_url || '', text)
+      })
+      sheet.freeze = 1
+      const blob = await sheet.toBlob()
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = `Danh_muc_san_pham_${new Date().toISOString().slice(0, 10)}.xlsx`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 5000)
+      toast(`Đã xuất ${num(list.length)} sản phẩm ra Excel`)
+    } catch (e) { toast(e.message || 'Không thể xuất Excel', true) }
+    finally { setExporting(false) }
+  }
+
+  if (!data) return error ? html`<div class="card bad">Không tải được sản phẩm: ${error}. <button class="ghost sm" onClick=${reload}>Thử lại</button></div>` : html`<${Loading} />`
+  const rows = related.length ? [...list, null, ...related] : list
+  return html`<div class="col">
+    <div class="row"><h1 class="grow" style="margin:0">Sản phẩm (${data.products.length})</h1>
+      <button class="ghost" disabled=${exporting} onClick=${exportProducts}>${exporting ? 'Đang xuất…' : '⬇️ Xuất Excel'}</button>
+      ${can('products') && html`<button class="ghost" onClick=${() => setBulkDetails(true)}>✨ Chi tiết bằng AI</button>`}
+      ${can('products') && html`<button class="ghost" onClick=${() => setManagingCats(true)}>Danh mục</button><a class="btn-link soft" href="#/quick-photo">📸 Thêm ảnh nhanh</a><button onClick=${() => setEditing({})}>+ Thêm sản phẩm</button>`}</div>
+    <input placeholder="Tìm tên, nhu cầu (trị mụn, kcn…), SKU, mã vạch" value=${term} onInput=${(e) => setTerm(e.target.value)} />
+    <${CategoryChips} cats=${data.cats} items=${data.products} value=${cat} onChange=${setCat} />
+    <div class="muted small">${num(list.length)} sản phẩm${cat.group !== 'all' ? ' trong ' + (cat.child ? catPath(catTree(data.cats), cat.child) : (catTree(data.cats).byId[cat.group]?.name || 'Sản phẩm khác')) : ''}</div>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Sản phẩm</th><th>SKU / Mã vạch</th><th class="right">Giá bán</th>${can('cost') && html`<th class="right">Giá vốn</th>`}<th class="right">Tồn</th></tr></thead>
+      <tbody>${rows.slice(0, limit).map((p) => !p ? html`<tr key="rel"><td colspan="5" class="rel-head"><b>Sản phẩm liên quan</b></td></tr>` : html`<tr class="click" onClick=${() => setOpenId(p.id)}>
+        <td><div class="row" style="flex-wrap:nowrap"><${ProductImg} p=${p} size=${40} />
+          <div><b>${displayName(p)}</b><div class="muted small">${p.brand}${p.active ? '' : ' • Ngừng bán'}</div>
+            <span class="catpath">${catPath(tree, p.category_id)}</span></div></div></td>
+        <td class="small">${p.sku}<div class="muted">${p.barcode}</div></td><td class="right">${vnd(p.sale_price)}</td>
+        ${can('cost') && html`<td class="right small">${vnd(p.cost_price)}</td>`}
+        <td class=${'right bold ' + (p.stock <= p.min_stock ? 'warn' : '')}>${p.stock}<div class="muted small" style="font-weight:400">${(packs.get(Number(p.id)) || []).map((u) => `≈ ${num(p.stock / u.conversion_factor)} ${u.unit_name}`).join(' · ')}</div></td></tr>`)}</tbody></table>
+      ${rows.length > limit && html`<${MoreOnScroll} key=${limit} onMore=${() => setLimit((n) => n + ROWS)} />`}</div>
+    ${editing && !fresh && html`<${Modal} title="Đang tải dữ liệu mới nhất…" onClose=${() => setEditing(null)}><${Loading} /><//>`}
+    ${editing && fresh && html`<${ProductForm} initial=${editing} cats=${data.cats} existingUnits=${data.units.filter((u) => Number(u.product_id) === Number(editing.id))} onClose=${() => setEditing(null)} onSaved=${() => { setEditing(null); reload() }} />`}
+    ${openId && html`<${ProductDetail} id=${openId} cats=${data.cats} onClose=${() => setOpenId(null)} onEdit=${(p) => { setOpenId(null); setEditing(p) }} onChanged=${reload} />`}
+    ${managingCats && html`<${Categories} cats=${data.cats} onClose=${() => setManagingCats(false)} onChanged=${reload} />`}
+    ${bulkDetails && html`<${DetailsBulk} cats=${data.cats} onClose=${() => setBulkDetails(false)} />`}
+  </div>`
+}
+
+/** noOpeningStock: mở từ phiếu nhập kho -> không hỏi tồn ban đầu (số lượng nhập nằm trên phiếu) */
+export function ProductForm({ initial, cats, existingUnits = [], onClose, onSaved, noOpeningStock = false }) {
+  const [p, setP] = useState({ sku: '', name: '', brand: '', origin: '', category_id: null, variant: '', unit: 'Chai', barcode: '', cost_price: 0,
+    sale_price: 0, min_stock: 3, track_expiry: true, description: '', active: true, image_url: '', ...initial })
+  const [units, setUnits] = useState(() => {
+    const rows = existingUnits.map((u) => ({ ...u }))
+    if (!rows.some((u) => u.is_base)) rows.unshift({ unit_name: initial.unit || 'Chai', sku: initial.sku || '', barcode: initial.barcode || '', conversion_factor: 1,
+      sale_price: Number(initial.sale_price || 0), cost_price: Number(initial.cost_price || 0), is_base: true, active: true })
+    return rows
+  })
+  const baseUnit = units.find((u) => u.is_base)
+  const [attributes, setAttributes] = useState(() => Array.isArray(initial.attributes) ? initial.attributes.map((a) => ({ name: a.name || '', value: a.value || '' })) : [])
+  const [uploading, setUploading] = useState(false)
+  const [shooting, setShooting] = useState(false)
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+  async function pickImage(e) {
+    const file = e.target.files?.[0]; e.target.value = ''
+    await uploadFile(file)
+  }
+  async function uploadFile(file) {
+    if (!file) return
+    setUploading(true)
+    try { const url = await uploadProductImage(file, p.sku || p.name); setP((o) => ({ ...o, image_url: url })); toast('Đã tải ảnh lên') }
+    catch (err) { toast(err.message, true) } finally { setUploading(false) }
+  }
+  const [openingStock, setOpeningStock] = useState(0)
+  const set = (k) => (e) => setP({ ...p, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e })
+  const [saving, setSaving] = useState(false)
+  async function save() {
+    if (saving) return
+    setSaving(true)
+    try { await doSave() } finally { setSaving(false) }
+  }
+  async function doSave() {
+    if (!p.name.trim() || !p.sku.trim()) return toast('Vui lòng nhập tên và mã SKU', true)
+    if (!(Number(units.find((u) => u.is_base)?.sale_price) > 0)) return toast('Giá bán của đơn vị gốc phải lớn hơn 0', true)
+    const row = { sku: p.sku.trim().toUpperCase(), name: p.name.trim(), brand: p.brand.trim(), origin: p.origin.trim(),
+      category_id: p.category_id ? Number(p.category_id) : null, variant: p.variant.trim(), unit: (units.find((u) => u.is_base)?.unit_name || p.unit).trim(), barcode: (units.find((u) => u.is_base)?.barcode || p.barcode).trim(),
+      cost_price: Number(units.find((u) => u.is_base)?.cost_price ?? p.cost_price), sale_price: Number(units.find((u) => u.is_base)?.sale_price ?? p.sale_price), min_stock: Number(p.min_stock) || 0, track_expiry: p.track_expiry,
+      attributes: attributes.filter((a) => a.name.trim() && a.value.trim()).map((a) => ({ name: a.name.trim(), value: a.value.trim() })),
+      description: p.description, active: p.active, image_url: (p.image_url || '').trim() }
+    if (row.image_url && !/^https?:\/\//i.test(row.image_url)) return toast('Đường dẫn ảnh phải bắt đầu bằng http:// hoặc https://', true)
+    const baseCount = units.filter((u) => u.is_base).length
+    if (baseCount !== 1 || Number(units.find((u) => u.is_base)?.conversion_factor) !== 1) return toast('Cần đúng một đơn vị gốc với tỷ lệ quy đổi là 1', true)
+    if (units.some((u) => !u.unit_name.trim() || !Number.isInteger(Number(u.conversion_factor)) || Number(u.conversion_factor) < 1 || Number(u.sale_price) < 0 || Number(u.cost_price) < 0)) return toast('Kiểm tra tên đơn vị, tỷ lệ quy đổi và giá của từng đơn vị', true)
+    const ok = await attempt(async () => {
+      let productId = p.id
+      if (productId) await q(sb.from('products').update(row).eq('id', productId))
+      else productId = (await q(sb.from('products').insert(row).select()))[0].id
+      await rpc('save_product_units', { p_product_id: productId, p_units: units.map((u) => ({ id: u.id || null, unit_name: u.unit_name.trim(), sku: u.sku.trim(), barcode: u.barcode.trim(),
+        conversion_factor: Number(u.conversion_factor), sale_price: Number(u.sale_price) || 0, cost_price: Number(u.cost_price) || 0, is_base: !!u.is_base, active: u.active !== false, source_code: u.source_code || `MANUAL:${row.sku}` })) })
+      if (!noOpeningStock && !p.track_expiry && openingStock > 0 && !p.id) await rpc('adjust_stock', { p_product_id: productId, p_actual: openingStock })
+      return { id: productId }
+    }, 'Đã lưu sản phẩm')
+    if (ok) onSaved(ok)
+  }
+  // Nút Hủy / Lưu ngay trên đầu form (luôn thấy, không phải kéo xuống cuối)
+  const head = html`<span class="pf-title"><span class="pf-name">${p.id ? 'Sửa sản phẩm' : 'Thêm sản phẩm'}</span>
+    <span class="pf-acts"><button type="button" class="ghost sm" onClick=${onClose}>Hủy</button>
+      <button type="button" class="sm" disabled=${saving || uploading} onClick=${save}>${saving ? 'Đang lưu…' : 'Lưu'}</button></span></span>`
+  return html`<${Modal} title=${head} wide onClose=${onClose}>
+    <div class="grid g3">
+      <${Field} label="Mã SKU * (quét mã vạch)"><${ScanInput} title="Quét mã vạch làm mã SKU" value=${p.sku}
+        onChange=${(v) => {
+          // SKU là mã vạch: mã vạch đơn vị gốc đang trống hoặc đang giống SKU cũ thì điền theo
+          setUnits((us) => us.map((u) => u.is_base && (!String(u.barcode || '').trim() || u.barcode === p.sku) && /^\d{6,}$/.test(v.trim()) ? { ...u, barcode: v.trim() } : u))
+          setP((o) => ({ ...o, sku: v }))
+        }}
+        onScanned=${(code) => warnIfCodeUsed(code, p.id)} /><//>
+      <${Field} label="Tên sản phẩm *"><input value=${p.name} onInput=${set('name')} /><//>
+      <${Field} label="Thương hiệu"><input value=${p.brand} onInput=${set('brand')} /><//>
+      <${Field} label="Danh mục"><${CategorySelect} cats=${cats} value=${p.category_id} onChange=${(v) => setP((o) => ({ ...o, category_id: v }))} /><//>
+      <${Field} label="Dung tích / màu"><input value=${p.variant} onInput=${set('variant')} /><//>
+      <${Field} label="Đơn vị tính gốc (đơn vị nhỏ nhất) *"><${UnitInput} value=${baseUnit?.unit_name ?? p.unit}
+        onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, unit_name: v } : u))} /><//>
+      <${Field} label=${'Giá bán' + (baseUnit?.unit_name ? ' / ' + baseUnit.unit_name : '') + ' *'}><${MoneyInput} value=${baseUnit?.sale_price || 0}
+        onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, sale_price: v } : u))} placeholder="Nhập giá bán" /><//>
+      <${Field} label="Mã vạch đơn vị gốc"><${ScanInput} title="Quét mã vạch đơn vị gốc" value=${units.find((u) => u.is_base)?.barcode || p.barcode}
+        onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, barcode: v } : u))} onScanned=${(code) => warnIfCodeUsed(code, p.id)} /><//>
+      <${Field} label="Xuất xứ"><input value=${p.origin} onInput=${set('origin')} /><//>
+      <${Field} label="Tồn tối thiểu (đơn vị gốc)"><input type="number" value=${p.min_stock} onInput=${set('min_stock')} /><//>
+      ${!p.id && !p.track_expiry && !noOpeningStock && html`<${Field} label="Tồn kho ban đầu"><input type="number" min="0" value=${openingStock || ''} onInput=${(e) => setOpeningStock(Number(e.target.value) || 0)} /><//>`}
+    </div>
+    <section class="product-editor-section">
+      <div><b>Đơn vị tính</b><div class="muted small">Tồn chỉ lưu một lần theo đơn vị nhỏ nhất. Ví dụ chọn “miếng” làm đơn vị gốc: 1 miếng = 1, 1 hộp 10 miếng = 10 miếng. Hệ thống tự quy đổi khi nhập/bán.</div></div>
+      ${p.id && Number(p.stock) > 0 && html`<div class="small warn">Sản phẩm đang có tồn: không đổi tỷ lệ quy đổi để tránh làm sai số lượng lô.</div>`}
+      <div class="table-wrap"><table class="product-unit-table"><thead><tr><th>Đơn vị</th><th>Quy đổi ra đơn vị gốc</th><th>Mã hàng</th><th>Mã vạch</th><th>Giá vốn</th><th>Giá bán</th><th>Bán</th><th></th></tr></thead>
+        <tbody>${units.map((u, i) => html`<tr><td><input value=${u.unit_name} disabled=${!!u.is_base} onInput=${(e) => setUnits(units.map((x, j) => i === j ? { ...x, unit_name: e.target.value } : x))} /></td>
+          <td><input type="number" min="1" step="1" value=${u.conversion_factor} disabled=${!!u.is_base || (u.id && p.id && Number(p.stock) > 0)} onInput=${(e) => setUnits(units.map((x, j) => i === j ? { ...x, conversion_factor: e.target.value } : x))} /> <span class="muted small">${units.find((x) => x.is_base)?.unit_name}</span></td>
+          <td><input value=${u.sku} onInput=${(e) => setUnits(units.map((x, j) => i === j ? { ...x, sku: e.target.value } : x))} /></td>
+          <td style="min-width:170px"><${ScanInput} title=${'Quét mã vạch ' + (u.unit_name || 'đơn vị')} value=${u.barcode}
+            onChange=${(v) => setUnits((us) => us.map((x, j) => i === j ? { ...x, barcode: v } : x))} onScanned=${(code) => warnIfCodeUsed(code, p.id)} /></td>
+          <td><${MoneyInput} value=${u.cost_price} onChange=${(v) => setUnits(units.map((x, j) => i === j ? { ...x, cost_price: v } : x))} /></td>
+          <td><${MoneyInput} value=${u.sale_price} onChange=${(v) => setUnits(units.map((x, j) => i === j ? { ...x, sale_price: v } : x))} /></td>
+          <td><input type="checkbox" checked=${u.active !== false} onChange=${(e) => setUnits(units.map((x, j) => i === j ? { ...x, active: e.target.checked } : x))} /></td>
+          <td>${!u.is_base && html`<button class="ghost sm" title="Bỏ đơn vị này" onClick=${() => setUnits(units.filter((_, j) => j !== i))}>🗑</button>`}</td></tr>`)}</tbody></table></div>
+      <button class="ghost sm" onClick=${() => setUnits([...units, { unit_name: '', sku: '', barcode: '', conversion_factor: 1, sale_price: 0, cost_price: 0, is_base: false, active: true }])}>＋ Thêm đơn vị</button>
+    </section>
+    <section class="product-editor-section"><div><b>Thuộc tính</b><div class="muted small">Ví dụ: màu sắc, dung tích, hương vị, kích cỡ.</div></div>
+      ${attributes.map((a, i) => html`<div class="row product-attribute-row"><select value=${a.name} onChange=${(e) => setAttributes(attributes.map((x, j) => i === j ? { ...x, name: e.target.value } : x))}>
+        <option value="">Chọn thuộc tính</option>${['Hương vị', 'Dung tích', 'Màu sắc', 'Kích cỡ', 'Chất liệu', 'Khác'].map((v) => html`<option value=${v}>${v}</option>`)}</select>
+        <input placeholder="Nhập giá trị thuộc tính" value=${a.value} onInput=${(e) => setAttributes(attributes.map((x, j) => i === j ? { ...x, value: e.target.value } : x))} />
+        <button class="ghost sm" onClick=${() => setAttributes(attributes.filter((_, j) => j !== i))}>🗑</button></div>`)}
+      <button class="ghost sm" onClick=${() => setAttributes([...attributes, { name: '', value: '' }])}>＋ Thêm thuộc tính</button>
+    </section>
+    <section class="product-editor-section"><div class="row"><b>Hàng cùng loại</b><span class="grow"></span><span class="small muted">Các mã dưới đây là các đơn vị của cùng một sản phẩm.</span></div>
+      <div class="table-wrap"><table class="product-unit-table"><thead><tr><th>Đơn vị</th><th>Quy đổi</th><th>Mã hàng</th><th>Mã vạch</th><th>Giá vốn</th><th>Giá bán</th></tr></thead><tbody>
+        ${units.map((u) => html`<tr><td>${u.unit_name}${u.is_base ? ' (gốc)' : ''}</td><td>${u.conversion_factor} ${units.find((x) => x.is_base)?.unit_name}</td><td>${u.sku || '-'}</td><td>${u.barcode || '-'}</td><td>${vnd(u.cost_price)}</td><td>${vnd(u.sale_price)}</td></tr>`)}</tbody></table></div>
+      <div class="small muted">Ví dụ đơn vị gốc là miếng: mỗi miếng trừ 1; mã hộp quy đổi ×10 sẽ trừ 10 miếng. Nhập 3 hộp cộng 30 miếng vào cùng tồn. Tồn và giá trị tồn chỉ ghi nhận một lần theo đơn vị gốc.</div>
+    </section>
+    <div class="row" style="align-items:flex-start;margin-top:8px">
+      <${ProductImg} p=${p} size=${96} />
+      <div class="grow col">
+        <${Field} label="Ảnh sản phẩm (đường dẫn)"><input placeholder="https://..." value=${p.image_url} onInput=${set('image_url')} /><//>
+        <div class="row"><label class="soft sm" style="cursor:pointer;padding:6px 12px;border-radius:10px;background:var(--pri-soft)">
+          ${uploading ? 'Đang tải...' : '🖼️ Tải ảnh từ máy'}<input type="file" accept="image/*" style="display:none" disabled=${uploading} onChange=${pickImage} /></label>
+          ${touch ? html`<label class="soft sm" style="cursor:pointer;padding:6px 12px;border-radius:10px;background:var(--pri-soft)">📸 Chụp ảnh
+              <input type="file" accept="image/*" capture="environment" style="display:none" disabled=${uploading} onChange=${pickImage} /></label>`
+            : html`<button type="button" class="soft sm" disabled=${uploading} onClick=${() => setShooting(true)}>📸 Chụp ảnh</button>`}
+          ${p.image_url && html`<button class="ghost sm" onClick=${() => setP({ ...p, image_url: '' })}>Bỏ ảnh</button>`}
+          <span class="small muted">Ảnh tự thu nhỏ, lưu ở kho ảnh của cửa hàng; hiện trên app khách và màn bán hàng.</span></div>
+        ${shooting && html`<${PhotoCapture} onClose=${() => setShooting(false)} onShot=${(f) => { setShooting(false); uploadFile(f) }} />`}
+      </div>
+    </div>
+    <${Field} label="Mô tả"><textarea rows="2" value=${p.description} onInput=${set('description')}></textarea><//>
+    <div class="row" style="margin-top:10px">
+      <label class="row"><input type="checkbox" style="width:auto" checked=${p.track_expiry} disabled=${p.id && p.stock > 0} onChange=${set('track_expiry')} />Quản lý hạn sử dụng (theo lô)</label>
+      <label class="row"><input type="checkbox" style="width:auto" checked=${p.active} onChange=${set('active')} />Đang kinh doanh</label>
+      <div class="grow"></div><button class="ghost" onClick=${onClose}>Hủy</button><button disabled=${saving || uploading} onClick=${save}>${saving ? 'Đang lưu…' : 'Lưu'}</button></div>
+    ${p.track_expiry && !p.id && html`<div class="muted small">Hàng có hạn sử dụng: nhập tồn kho qua mục Nhập kho (ghi số lô, HSD).</div>`}
+  <//>`
+}
+
+function ProductDetail({ id, cats, onClose, onEdit, onChanged }) {
+  const { data, loading, reload } = useAsync(async () => {
+    const [p, batches, history, sales, deals, units] = await Promise.all([
+      q(sb.from('products').select('*').eq('id', id)),
+      q(sb.from('batches').select('*').eq('product_id', id).order('created_at', { ascending: false }).limit(200)),
+      q(sb.from('purchase_items').select('*').eq('product_id', id).order('id', { ascending: false }).limit(50)),
+      rpc('product_sales', { p_product_id: id }),
+      q(sb.from('product_deals').select('*').eq('product_id', id).eq('active', true).gte('end_at', Date.now()).order('end_at')),
+      q(sb.from('product_units').select('*').eq('product_id', id).eq('active', true).order('conversion_factor'))
+    ])
+    // Gắn thông tin phiếu nhập (truy vấn riêng, không cần khóa ngoại)
+    const ids = [...new Set(history.map((h) => h.receipt_id))]
+    const receipts = ids.length ? await q(sb.from('purchase_receipts').select('id,code,created_at,supplier_name').in('id', ids)) : []
+    const byId = Object.fromEntries(receipts.map((r) => [r.id, r]))
+    history.forEach((h) => { h.purchase_receipts = byId[h.receipt_id] })
+    return { p: p[0], batches, history, sales: sales[0], deals, units }
+  }, [id])
+  const [dealEditing, setDealEditing] = useState(null)
+  /** Khuyến mại (giảm 10%, 14 ngày) / thanh lý (giảm 30%, tiêu đề cận date, chạy tới trước HSD gần nhất, tối đa 30 ngày) */
+  function quickDeal(kind) {
+    const p = data.p
+    const d0 = dayStart()
+    if (kind === 'SALE') {
+      setDealEditing({ product_id: p.id, kind, deal_price: Math.floor(p.sale_price * 0.9 / 1000) * 1000, title: '', note: '', start_at: d0, end_at: d0 + 14 * DAY - 1, active: true, quantity_limit: null })
+      return
+    }
+    const near = data.batches.filter((b) => b.quantity > 0 && b.expiry_date && b.expiry_date >= d0).map((b) => b.expiry_date).sort((a, b) => a - b)[0]
+    const endDay = near ? Math.max(d0, Math.min(dayStart(new Date(near)) - DAY, d0 + 29 * DAY)) : d0 + 29 * DAY
+    const dt = near ? new Date(near) : null
+    setDealEditing({ product_id: p.id, kind, deal_price: Math.floor(p.sale_price * 0.7 / 1000) * 1000,
+      title: dt ? `Cận date ${String(dt.getMonth() + 1).padStart(2, '0')}/${dt.getFullYear()}` : '', note: '', start_at: d0, end_at: endDay + DAY - 1, active: true, quantity_limit: null })
+  }
+
+  async function adjustBatch(b) {
+    const v = prompt(`Số lượng thực tế của lô ${b.lot_number || ''} (hiện ${b.quantity}). Nhập 0 để xuất hủy:`, b.quantity)
+    if (v === null) return
+    const ok = await attempt(() => rpc('adjust_batch', { p_batch_id: b.id, p_actual: Number(v) }), 'Đã cập nhật lô')
+    if (ok !== undefined) { reload(); onChanged() }
+  }
+  async function adjustStock() {
+    const v = prompt(`Tồn kho thực tế (hiện ${data.p.stock}):`, data.p.stock)
+    if (v === null) return
+    const ok = await attempt(() => rpc('adjust_stock', { p_product_id: id, p_actual: Number(v) }), 'Đã cập nhật tồn kho')
+    if (ok !== undefined) { reload(); onChanged() }
+  }
+
+  if (loading || !data?.p) return html`<${Modal} title="Sản phẩm" onClose=${onClose}><${Loading} /><//>`
+  const p = data.p
+  const today = dayStart()
+  const profit = data.sales.revenue - data.sales.discount - data.sales.cost
+  return html`<${Modal} title=${displayName(p)} wide onClose=${onClose}>
+    <div class="col">
+      ${p.image_url && html`<div><${ProductImg} p=${p} size=${160} /></div>`}
+      <div class="grid g4">
+        <div class="card"><div class="muted small">Giá bán</div><b>${vnd(p.sale_price)}</b></div>
+        <div class="card"><div class="muted small">Tồn kho (quản lý theo đơn vị gốc)</div><b>${p.stock}</b> ${p.unit}
+          ${data.units.filter((u) => !u.is_base && Number(u.conversion_factor) > 1).map((u) => html`<div class="muted small">Tương đương ${num(p.stock / u.conversion_factor)} ${u.unit_name}</div>`)}</div>
+        ${can('cost') && html`<div class="card"><div class="muted small">Giá vốn BQ</div><b>${vnd(p.cost_price)}</b></div>
+          <div class="card"><div class="muted small">Đã bán / Lãi</div><b>${num(data.sales.qty)}</b> <span class="ok small">${vnd(profit)}</span></div>`}
+      </div>
+      <div class="muted small">SKU ${p.sku} • Mã vạch ${p.barcode || '-'} • ${p.brand} • ${catPath(catTree(cats), p.category_id) || 'Chưa phân loại'} • ${p.track_expiry ? 'Quản lý HSD' : 'Không HSD'}</div>
+      ${Array.isArray(p.attributes) && p.attributes.length > 0 && html`<div class="row">${p.attributes.map((a) => html`<${Tag}>${a.name}: ${a.value}<//>`)}</div>`}
+      ${data.units.length > 0 && html`<div class="card col"><b>Đơn vị cùng loại</b><div class="small muted">Các mã này cùng trừ một tồn kho. Giá trị tồn chỉ tính theo sản phẩm gốc một lần.</div>
+        <div class="table-wrap"><table><thead><tr><th>Đơn vị</th><th>Quy đổi</th><th>Mã hàng / Mã vạch</th><th class="right">Giá bán</th></tr></thead><tbody>
+          ${data.units.map((u) => html`<tr><td>${u.unit_name}${u.is_base ? ' (gốc)' : ''}</td><td>${u.conversion_factor} ${p.unit}</td><td>${u.sku}<div class="muted small">${u.barcode}</div></td><td class="right">${vnd(u.sale_price)}</td></tr>`)}</tbody></table></div></div>`}
+      ${(can('products') || can('stock')) && html`<div class="row"><button class="soft" onClick=${() => onEdit(p)}>Sửa thông tin</button>
+        ${!p.track_expiry && html`<button class="ghost" onClick=${adjustStock}>Kiểm kê tồn kho</button>`}</div>`}
+      <${DetailsCard} key=${p.id} p=${p} catName=${(cats || []).find((c) => Number(c.id) === Number(p.category_id))?.name || ''} />
+      ${can('deals') && html`<div class="card col"><b>Khuyến mại & thanh lý</b>
+        ${data.deals.length === 0 ? html`<div class="small muted">Đang bán giá thường. Chuyển sang khuyến mại hoặc thanh lý để áp giá ưu đãi tại quầy và hiện trên app khách.</div>
+          <div class="row"><button onClick=${() => quickDeal('SALE')}>🏷️ Khuyến mại</button><button class="soft" onClick=${() => quickDeal('CLEARANCE')}>🔻 Thanh lý</button></div>`
+        : data.deals.map((d) => html`<div class="row"><div class="grow"><${Tag} cls="bad">${dealKindLabel(d.kind)}<//> <span class="deal">${vnd(d.deal_price)}</span>
+            <span class="small muted">(-${Math.round((p.sale_price - d.deal_price) * 100 / p.sale_price)}%) • ${fmtDate(d.start_at)} → ${fmtDate(d.end_at)}${d.quantity_limit != null ? ` • còn ${dealRemaining(d)} / ${d.quantity_limit} suất` : ''}</span>
+            ${d.title && html`<div class="small">${d.title}</div>`}</div>
+          <button class="ghost sm" onClick=${() => setDealEditing(d)}>Sửa</button></div>`)}
+      </div>`}
+      ${dealEditing && html`<${DealForm} d=${dealEditing} products=${[data.p]} lockProduct=${true} onClose=${() => setDealEditing(null)} onSaved=${() => { setDealEditing(null); reload() }} />`}
+      <h3>Lô hàng</h3>
+      <div class="table-wrap"><table><thead><tr><th>Lô</th><th>HSD</th><th>NCC / Phiếu</th><th class="right">Còn / Nhập</th>${can('cost') && html`<th class="right">Giá nhập</th>`}${can('stock') && html`<th></th>`}</tr></thead>
+        <tbody>${data.batches.map((b) => html`<tr style=${b.quantity === 0 ? 'opacity:.5' : ''}>
+          <td>${b.lot_number || '-'}</td>
+          <td>${b.expiry_date ? html`<span class=${b.expiry_date < today ? 'bad' : b.expiry_date < today + (app.settings.expiry_warning_days || 90) * DAY ? 'warn' : ''}>${fmtDate(b.expiry_date)}</span>` : '-'}</td>
+          <td class="small">${b.supplier_name || '-'}<div class="muted">${b.receipt_code} ${fmtDate(b.created_at)}</div></td>
+          <td class="right"><b>${b.quantity}</b> / ${b.initial_quantity}</td>
+          ${can('cost') && html`<td class="right small">${vnd(b.cost_price)}</td>`}${can('stock') && html`<td><button class="ghost sm" onClick=${() => adjustBatch(b)}>Điều chỉnh</button></td>`}</tr>`)}</tbody></table></div>
+      <h3>Lịch sử nhập</h3>
+      <div class="table-wrap"><table><thead><tr><th>Phiếu</th><th>Ngày</th><th>NCC</th><th class="right">SL</th>${can('cost') && html`<th class="right">Giá nhập</th>`}</tr></thead>
+        <tbody>${data.history.map((h) => html`<tr><td>${h.purchase_receipts?.code}</td><td>${fmtDate(h.purchase_receipts?.created_at)}</td>
+          <td>${h.purchase_receipts?.supplier_name}</td><td class="right">${h.quantity}</td>${can('cost') && html`<td class="right">${vnd(h.unit_cost)}</td>`}</tr>`)}</tbody></table></div>
+    </div>
+  <//>`
+}
+
+/** Quản lý cây danh mục: nhóm lớn (biểu tượng, thứ tự) -> danh mục con */
+function Categories({ cats, onClose, onChanged }) {
+  const tree = catTree(cats)
+  const [gName, setGName] = useState('')
+  const [gIcon, setGIcon] = useState('🛍️')
+  const [childFor, setChildFor] = useState(null)
+  const [cName, setCName] = useState('')
+  const run = async (fn, ok) => { if (await attempt(fn, ok) !== undefined) onChanged() }
+  const addGroup = () => gName.trim() && run(() => q(sb.from('categories').insert({ name: gName.trim(), icon: gIcon.trim(), sort_order: tree.groups.length + 1 })), 'Đã thêm nhóm').then(() => setGName(''))
+  const addChild = (g) => cName.trim() && run(() => q(sb.from('categories').insert({ name: cName.trim(), parent_id: g.id, sort_order: (tree.children[g.id] || []).length + 1 })), 'Đã thêm danh mục').then(() => { setCName(''); setChildFor(null) })
+  async function rename(c) {
+    const v = prompt('Tên mới:', c.name); if (!v?.trim()) return
+    run(() => q(sb.from('categories').update({ name: v.trim() }).eq('id', c.id)))
+  }
+  async function setIcon(g) {
+    const v = prompt('Biểu tượng (một emoji, VD 💄 ✨ 🌸):', g.icon || ''); if (v === null) return
+    run(() => q(sb.from('categories').update({ icon: v.trim() }).eq('id', g.id)))
+  }
+  /** Đổi thứ tự trong cùng cấp: đánh lại số thứ tự 1..n */
+  async function move(list, idx, dir) {
+    const j = idx + dir; if (j < 0 || j >= list.length) return
+    const arr = [...list]; [arr[idx], arr[j]] = [arr[j], arr[idx]]
+    run(() => Promise.all(arr.map((c, k) => q(sb.from('categories').update({ sort_order: k + 1 }).eq('id', c.id)))))
+  }
+  async function moveTo(c, parentId) { run(() => q(sb.from('categories').update({ parent_id: parentId ? Number(parentId) : null }).eq('id', c.id)), 'Đã chuyển nhóm') }
+  async function remove(c) {
+    const kids = tree.children[c.id] || []
+    if (!confirm(`Xóa "${c.name}"?` + (kids.length ? ` ${kids.length} danh mục con sẽ thành nhóm lớn riêng.` : '') + ' Sản phẩm trong đó chuyển sang "Sản phẩm khác".')) return
+    run(() => q(sb.from('categories').delete().eq('id', c.id)), 'Đã xóa')
+  }
+  const btn = (label, fn, title) => html`<button class="ghost sm" title=${title || label} onClick=${fn}>${label}</button>`
+  return html`<${Modal} title="Cây danh mục" onClose=${onClose} wide><div class="col cattree">
+    <div class="small muted">Nhóm lớn hiện ở hàng trên (app khách, bán hàng); danh mục con hiện khi bấm vào nhóm. Sản phẩm chưa có danh mục tự vào nhóm "Sản phẩm khác".</div>
+    ${tree.groups.map((g, gi) => html`<div class="grp">
+      <div class="row" style="flex-wrap:nowrap">
+        <button class="ghost ico" title="Đổi biểu tượng" onClick=${() => setIcon(g)}>${g.icon || '·'}</button>
+        <b class="grow">${g.name}</b>
+        ${btn('↑', () => move(tree.groups, gi, -1), 'Lên')}${btn('↓', () => move(tree.groups, gi, 1), 'Xuống')}
+        ${btn('Sửa tên', () => rename(g))}${btn('+ Danh mục con', () => { setChildFor(g.id); setCName('') })}${btn('Xóa', () => remove(g))}
+      </div>
+      ${(tree.children[g.id] || []).map((c, ci, arr) => html`<div class="child">
+        <span class="grow">${c.name}</span>
+        ${btn('↑', () => move(arr, ci, -1), 'Lên')}${btn('↓', () => move(arr, ci, 1), 'Xuống')}
+        <select style="width:auto" value=${g.id} onChange=${(e) => moveTo(c, e.target.value)} title="Chuyển sang nhóm khác">
+          ${tree.groups.map((x) => html`<option value=${x.id}>${x.name}</option>`)}<option value="">(Thành nhóm lớn)</option></select>
+        ${btn('Sửa', () => rename(c))}${btn('Xóa', () => remove(c))}</div>`)}
+      ${childFor === g.id && html`<div class="child"><input class="grow" placeholder="Tên danh mục con mới" value=${cName} onInput=${(e) => setCName(e.target.value)} />
+        <button onClick=${() => addChild(g)}>Thêm</button><button class="ghost" onClick=${() => setChildFor(null)}>Hủy</button></div>`}
+    </div>`)}
+    <div class="row"><input style="width:60px" value=${gIcon} onInput=${(e) => setGIcon(e.target.value)} title="Biểu tượng" />
+      <input class="grow" placeholder="Tên nhóm lớn mới (VD: Chăm sóc bé)" value=${gName} onInput=${(e) => setGName(e.target.value)} /><button onClick=${addGroup}>Thêm nhóm</button></div>
+  </div><//>`
+}

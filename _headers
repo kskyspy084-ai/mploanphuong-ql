@@ -1,0 +1,8 @@
+# Cấu hình Netlify cho web quản lý: chỉ cho chạy mã của chính trang (chặn mã Netlify chèn thêm như huy hiệu "Powered by Netlify")
+/*
+  Content-Security-Policy: script-src 'self'
+/lp-may-in.apk
+  Content-Type: application/vnd.android.package-archive
+/tai/*
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment
