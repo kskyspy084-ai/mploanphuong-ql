@@ -38,14 +38,62 @@ async function pages(page, guess) {
   }
 }
 
-async function load() {
-  const user = app.user?.id, old = await saved()
+const FULL_EVERY = 12 * 3600e3      // bản lưu quá 12 giờ: tải lại toàn bộ cho chắc
+const MARGIN = 5 * 60e3              // đọc lùi 5 phút: giao dịch ghi chậm vẫn không bị sót
+const maxAt = (rows) => rows.reduce((m, r) => Math.max(m, Number(r.updated_at) || 0), 0)
+
+async function loadFull(user, old) {
   const [products, units, cats] = await Promise.all([
     pages((a, b) => sb.from('products').select('*').order('name').order('id').range(a, b), old?.products.length ?? 3500),
     pages((a, b) => sb.from('product_units').select('*').eq('active', true).order('id').range(a, b), old?.units.length ?? 3500),
     q(sb.from('categories').select('*').order('sort_order').order('name'))
   ])
-  mem = { user, products, units, cats }
+  return { user, products, units, cats, fullAt: Date.now(), pAt: maxAt(products), uAt: maxAt(units) }
+}
+
+/** Đặt sản phẩm mới vào đúng chỗ theo tên (danh sách đã sắp theo tên) */
+const byName = (a, b) => String(a.name).localeCompare(String(b.name), 'vi') || Number(a.id) - Number(b.id)
+function putSorted(list, row) {
+  let lo = 0, hi = list.length
+  while (lo < hi) { const m = (lo + hi) >> 1; if (byName(list[m], row) < 0) lo = m + 1; else hi = m }
+  list.splice(lo, 0, row)
+}
+
+/** Chỉ đọc những dòng đổi từ lần trước (cột updated_at), rồi kiểm tra số dòng khớp với máy chủ */
+async function loadChanges(user, old) {
+  const head = (b) => b.then((r) => { if (r.error) throw r.error; return r.count })
+  const [pNew, uNew, cats, pCount, uCount] = await Promise.all([
+    allPages((a, b) => sb.from('products').select('*').gte('updated_at', old.pAt - MARGIN).order('updated_at').order('id').range(a, b)),
+    allPages((a, b) => sb.from('product_units').select('*').gte('updated_at', old.uAt - MARGIN).order('updated_at').order('id').range(a, b)),
+    q(sb.from('categories').select('*').order('sort_order').order('name')),
+    head(sb.from('products').select('id', { count: 'exact', head: true })),
+    head(sb.from('product_units').select('id', { count: 'exact', head: true }).eq('active', true))
+  ])
+  const products = old.products.slice(), at = new Map(products.map((p, i) => [Number(p.id), i]))
+  for (const p of pNew) {
+    const i = at.get(Number(p.id))
+    if (i === undefined) { putSorted(products, p); products.forEach((x, j) => at.set(Number(x.id), j)) }
+    else if (products[i].name !== p.name) { products.splice(i, 1); putSorted(products, p); products.forEach((x, j) => at.set(Number(x.id), j)) }
+    else products[i] = p
+  }
+  const units = new Map(old.units.map((u) => [Number(u.id), u]))
+  for (const u of uNew) { if (u.active) units.set(Number(u.id), u); else units.delete(Number(u.id)) }
+  const unitList = [...units.values()].sort((a, b) => Number(a.id) - Number(b.id))
+  if (products.length !== pCount || unitList.length !== uCount) return null      // có dòng bị xóa / khôi phục sao lưu: tải lại toàn bộ
+  return { user, products, units: unitList, cats, fullAt: old.fullAt, pAt: Math.max(old.pAt, maxAt(pNew)), uAt: Math.max(old.uAt, maxAt(uNew)) }
+}
+
+async function allPages(page) {
+  const out = []
+  for (let a = 0; ; a += 1000) { const r = await q(page(a, a + 999)); out.push(...r); if (r.length < 1000) return out }
+}
+
+async function load() {
+  const user = app.user?.id, old = await saved()
+  let next = null
+  if (old?.fullAt && old.pAt && Date.now() - old.fullAt < FULL_EVERY) next = await loadChanges(user, old).catch(() => null)
+  if (!next) next = await loadFull(user, old)
+  mem = next
   db('readwrite', (s) => s.put(mem, 'all')).catch(() => { /* máy hết chỗ: chỉ nhớ trong lần mở này */ })
   return mem
 }

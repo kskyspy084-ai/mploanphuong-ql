@@ -1,71 +1,61 @@
 import './phao-hoa.js'
-import { html, render, useState, useEffect, sb, q, app, hasSavedSession, signOutHere, isAdmin, can, emailOf, loadSettings, toast, initials } from './lib.js'
+import { html, render, useState, useEffect, sb, q, app, hasSavedSession, signOutHere, isAdmin, can, emailOf, loadSettings, toast, initials, Loading } from './lib.js'
 import { SUPABASE_URL } from '../config.js'
 import { Dashboard } from './pages/dashboard.js'
-import { Pos } from './pages/pos.js'
-import { Orders } from './pages/orders.js'
-import { Products } from './pages/products.js'
-import { Printer } from './pages/printer.js'
-import { QuickPhoto } from './pages/quick-photo.js'
 import { Chat, startChatWatch, useChatUnread } from './pages/chat.js'
 import { syncStaffPush, dropStaffPush } from './push.js'
 import { startAutoBackup, AutoBackupBar } from './auto-backup.js'
-import { Receipts } from './pages/receipts.js'
-import { Customers } from './pages/customers.js'
-import { Care } from './pages/care.js'
-import { Reviews } from './pages/reviews.js'
-import { Suppliers } from './pages/suppliers.js'
-import { Debts } from './pages/debts.js'
-import { Expiry } from './pages/expiry.js'
-import { Reports } from './pages/reports.js'
-import { TaxBook } from './pages/taxbook.js'
-import { Staff } from './pages/staff.js'
-import { Settings } from './pages/settings.js'
 
 // [đường dẫn, tên, biểu tượng, chỉ quản trị, trang]
-import { Loyalty } from './pages/loyalty.js'
-import { Deals } from './pages/deals.js'
-import { Reservations } from './pages/reservations.js'
-import { Posts } from './pages/posts.js'
-import { AppCodes } from './pages/appcodes.js'
-import { Import } from './pages/import.js'
-import { Backup } from './pages/backup.js'
-import { KiotViet } from './pages/kiotviet.js'
-import { KiotVietTransferOrders } from './pages/kiotviet-transfer-orders.js'
-import { Game } from './pages/game.js'
+
+// Trang con chỉ tải mã khi mở lần đầu (mở web nhanh hơn); trang hay dùng được tải sẵn ở nền sau khi web đã mở xong
+const loaded = {}, loading = {}
+function lazy(file, name) {
+  const get = () => (loading[file] ||= import(`./pages/${file}.js`).then((m) => (loaded[file] = m[name])))
+  function Lazy(props) {
+    const [err, setErr] = useState(null), [, done] = useState(0)
+    useEffect(() => { if (!loaded[file]) get().then(() => done(1), (e) => { loading[file] = null; setErr(e) }) }, [])
+    if (loaded[file]) return html`<${loaded[file]} ...${props} />`
+    if (err) return html`<div class="card bad">Không tải được trang (mạng chập chờn). <button class="ghost sm" onClick=${() => location.reload()}>Tải lại</button></div>`
+    return html`<${Loading} />`
+  }
+  Lazy.preload = get
+  return Lazy
+}
+const preloadPages = () => ['pos', 'orders', 'products', 'customers'].forEach((f) => ROUTES.find((r) => r[0] === f)?.[4].preload?.().catch(() => {}))
 
 // Tăng số phiên bản mỗi lần cập nhật web quản lý.
-const APP_VERSION = '1.0.75'
+const APP_VERSION = '1.0.76'
 
 const ROUTES = [
   ['dashboard', 'Tổng quan', '🏠', false, Dashboard],
-  ['pos', 'Bán hàng', '🛒', false, Pos],
-  ['orders', 'Đơn hàng', '🧾', false, Orders],
+  ['pos', 'Bán hàng', '🛒', false, lazy('pos', 'Pos')],
+  ['orders', 'Đơn hàng', '🧾', false, lazy('orders', 'Orders')],
   ['chat', 'Tin nhắn khách', '💬', false, Chat],
-  ['kiotviet-transfer-orders', 'Xuất HĐ', '📤', 'import', KiotVietTransferOrders],
-  ['products', 'Sản phẩm', '💄', false, Products],
-  ['quick-photo', 'Thêm ảnh nhanh', '📸', 'products', QuickPhoto],
-  ['receipts', 'Nhập kho', '📦', 'receipts', Receipts],
-  ['customers', 'Khách hàng', '👥', false, Customers],
-  ['care', 'Chăm sóc khách', '💝', false, Care],
-  ['reviews', 'Đánh giá sản phẩm', '⭐', false, Reviews],
-  ['suppliers', 'Nhà cung cấp', '🏭', false, Suppliers],
-  ['debts', 'Công nợ', '💳', 'debts', Debts],
-  ['expiry', 'Hạn sử dụng', '⏰', false, Expiry],
-  ['reservations', 'Đơn giữ hàng', '🛍️', 'reservations', Reservations],
-  ['appcodes', 'Mã app khách', '📱', false, AppCodes],
-  ['deals', 'Khuyến mại & thanh lý', '🏷️', 'deals', Deals],
-  ['loyalty', 'Tích điểm', '🎁', 'loyalty', Loyalty],
-  ['posts', 'Bài đăng & banner', '📣', 'posts', Posts],
-  ['import', 'Nhập Excel', '📥', 'import', Import],
-  ['kiotviet', 'Đồng bộ KiotViet', '🔄', 'import', KiotViet],
-  ['game', 'Mini game', '🃏', false, Game],
-  ['reports', 'Báo cáo', '📊', 'reports', Reports],
-  ['taxbook', 'Sổ thuế S2a', '📑', 'reports', TaxBook],
-  ['staff', 'Nhân viên', '🧑‍💼', true, Staff],
-  ['backup', 'Sao lưu & khôi phục', '💾', true, Backup],
-  ['printer', 'Máy in hóa đơn', '🖨️', false, Printer],
-  ['settings', 'Cài đặt', '⚙️', 'settings', Settings]
+  ['kiotviet-transfer-orders', 'Xuất HĐ', '📤', 'import', lazy('kiotviet-transfer-orders', 'KiotVietTransferOrders')],
+  ['products', 'Sản phẩm', '💄', false, lazy('products', 'Products')],
+  ['quick-photo', 'Thêm ảnh nhanh', '📸', 'products', lazy('quick-photo', 'QuickPhoto')],
+  ['receipts', 'Nhập kho', '📦', 'receipts', lazy('receipts', 'Receipts')],
+  ['customers', 'Khách hàng', '👥', false, lazy('customers', 'Customers')],
+  ['care', 'Chăm sóc khách', '💝', false, lazy('care', 'Care')],
+  ['reviews', 'Đánh giá sản phẩm', '⭐', false, lazy('reviews', 'Reviews')],
+  ['suppliers', 'Nhà cung cấp', '🏭', false, lazy('suppliers', 'Suppliers')],
+  ['debts', 'Công nợ', '💳', 'debts', lazy('debts', 'Debts')],
+  ['expiry', 'Hạn sử dụng', '⏰', false, lazy('expiry', 'Expiry')],
+  ['reservations', 'Đơn giữ hàng', '🛍️', 'reservations', lazy('reservations', 'Reservations')],
+  ['appcodes', 'Mã app khách', '📱', false, lazy('appcodes', 'AppCodes')],
+  ['deals', 'Khuyến mại & thanh lý', '🏷️', 'deals', lazy('deals', 'Deals')],
+  ['loyalty', 'Tích điểm', '🎁', 'loyalty', lazy('loyalty', 'Loyalty')],
+  ['posts', 'Bài đăng & banner', '📣', 'posts', lazy('posts', 'Posts')],
+  ['import', 'Nhập Excel', '📥', 'import', lazy('import', 'Import')],
+  ['kiotviet', 'Đồng bộ KiotViet', '🔄', 'import', lazy('kiotviet', 'KiotViet')],
+  ['game', 'Mini game', '🃏', false, lazy('game', 'Game')],
+  ['reports', 'Báo cáo', '📊', 'reports', lazy('reports', 'Reports')],
+  ['taxbook', 'Sổ thuế S2a', '📑', 'reports', lazy('taxbook', 'TaxBook')],
+  ['staff', 'Nhân viên', '🧑‍💼', true, lazy('staff', 'Staff')],
+  ['backup', 'Sao lưu & khôi phục', '💾', true, lazy('backup', 'Backup')],
+  ['printer', 'Máy in hóa đơn', '🖨️', false, lazy('printer', 'Printer')],
+  ['settings', 'Cài đặt', '⚙️', 'settings', lazy('settings', 'Settings')]
 ]
 
 function useHash() {
@@ -199,7 +189,7 @@ function Layout() {
   // Thanh dưới trên điện thoại: Bán hàng, Đơn hàng, Xuất HĐ, Sản phẩm (+ Thêm). Khách hàng và các mục khác nằm trong "Thêm".
   const mobileRoutes = ['pos', 'orders', 'kiotviet-transfer-orders', 'products'].map((key) => routes.find((r) => r[0] === key)).filter(Boolean)
   const chatUnread = useChatUnread()
-  useEffect(() => { startChatWatch(); syncStaffPush(); if (isAdmin()) startAutoBackup() }, [])
+  useEffect(() => { startChatWatch(); syncStaffPush(); if (isAdmin()) startAutoBackup(); (window.requestIdleCallback || setTimeout)(preloadPages, 1500) }, [])
   const dot = (r) => r[0] === 'chat' && chatUnread > 0 ? html`<b class="nav-badge">${chatUnread}</b>` : null
   const signOut = async () => { await dropStaffPush(); await signOutHere(); location.hash = ''; location.reload() }
   return html`<div class="layout">

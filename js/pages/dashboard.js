@@ -9,15 +9,20 @@ export function Dashboard() {
       rpc('report_summary', { p_from: t0, p_to: t1 }),
       rpc('report_summary', { p_from: m0, p_to: m1 }),
       rpc('expiring_batches', { p_until: dayStart() + warnDays * DAY }),
-      // Đọc hết sản phẩm đang bán (chỉ vài cột) để đếm đúng hết hàng / sắp hết hàng
-      allRows((f, t) => sb.from('products').select('id,name,variant,stock,min_stock').eq('active', true).order('stock').order('id').range(f, t)),
+      // Đếm hết hàng / sắp hết hàng ngay trên máy chủ (server/toi_uu_toc_do.sql); chưa chạy SQL thì đọc hết sản phẩm như cũ
+      rpc('dashboard_stock', { p_limit: 6 }).then((r) => (Array.isArray(r) ? r[0] : r)).catch(() => null)
+        .then((r) => r || allRows((f, t) => sb.from('products').select('id,name,variant,stock,min_stock').eq('active', true).order('stock').order('id').range(f, t))),
       q(sb.from('orders').select('*').order('created_at', { ascending: false }).limit(6)),
       q(sb.from('reservations').select('id').in('status', ['PENDING', 'CONFIRMED'])).catch(() => []),
       q(sb.from('product_deals').select('id,product_id').eq('active', true).not('sold_out_at', 'is', null)).catch(() => [])
     ])
-    const outOfStock = low.filter((p) => p.stock <= 0).length
-    const lowAll = low.filter((p) => p.stock > 0 && p.stock <= p.min_stock)
-    return { today: today[0], month: month[0], expiring, low: lowAll.slice(0, 6), lowCount: lowAll.length, outOfStock, recent, openRes, soldOut }
+    let outOfStock, lowList, lowCount
+    if (Array.isArray(low)) {
+      outOfStock = low.filter((p) => p.stock <= 0).length
+      const lowAll = low.filter((p) => p.stock > 0 && p.stock <= p.min_stock)
+      lowList = lowAll.slice(0, 6); lowCount = lowAll.length
+    } else { outOfStock = Number(low.out_count) || 0; lowCount = Number(low.low_count) || 0; lowList = low.low || [] }
+    return { today: today[0], month: month[0], expiring, low: lowList, lowCount, outOfStock, recent, openRes, soldOut }
   })
   if (loading || !data) return html`<${Loading} />`
   const expired = data.expiring.filter((b) => b.expiry_date < dayStart()).length
