@@ -25,7 +25,7 @@ function lazy(file, name) {
 const preloadPages = () => ['pos', 'orders', 'products', 'customers'].forEach((f) => ROUTES.find((r) => r[0] === f)?.[4].preload?.().catch(() => {}))
 
 // Tăng số phiên bản mỗi lần cập nhật web quản lý.
-const APP_VERSION = '1.0.76'
+const APP_VERSION = '1.0.77'
 
 const ROUTES = [
   ['dashboard', 'Tổng quan', '🏠', false, Dashboard],
@@ -189,7 +189,7 @@ function Layout() {
   // Thanh dưới trên điện thoại: Bán hàng, Đơn hàng, Xuất HĐ, Sản phẩm (+ Thêm). Khách hàng và các mục khác nằm trong "Thêm".
   const mobileRoutes = ['pos', 'orders', 'kiotviet-transfer-orders', 'products'].map((key) => routes.find((r) => r[0] === key)).filter(Boolean)
   const chatUnread = useChatUnread()
-  useEffect(() => { startChatWatch(); syncStaffPush(); if (isAdmin()) startAutoBackup(); (window.requestIdleCallback || setTimeout)(preloadPages, 1500) }, [])
+  useEffect(() => { startChatWatch(); syncStaffPush(); if (isAdmin()) startAutoBackup(); setTimeout(() => { try { window.requestIdleCallback ? window.requestIdleCallback(preloadPages) : preloadPages() } catch { /* bỏ qua */ } }, 1500) }, [])
   const dot = (r) => r[0] === 'chat' && chatUnread > 0 ? html`<b class="nav-badge">${chatUnread}</b>` : null
   const signOut = async () => { await dropStaffPush(); await signOutHere(); location.hash = ''; location.reload() }
   return html`<div class="layout">
