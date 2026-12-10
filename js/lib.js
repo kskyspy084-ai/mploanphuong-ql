@@ -219,7 +219,7 @@ export const pointMoney = (o) => Number(o.point_discount) > 0 ? Number(o.point_d
 export const multText = (m) => String(Number(m)).replace('.', ',')
 export const TX_LABELS = { EARN: 'Tích điểm', REDEEM_ORDER: 'Dùng điểm khi mua', REDEEM_GIFT: 'Đổi quà', REVERSE: 'Hoàn do hủy đơn',
   GIFT_REFUND: 'Hoàn do hủy đổi quà', REDEEM_VOUCHER: 'Đổi voucher', VOUCHER_REFUND: 'Hoàn do hủy voucher',
-  ADJUST: 'Điều chỉnh', OPENING: 'Số dư đầu kỳ', CHECKIN: 'Điểm danh', REVIEW: 'Đánh giá sản phẩm' }
+  ADJUST: 'Điều chỉnh', OPENING: 'Số dư đầu kỳ', CHECKIN: 'Điểm danh', REVIEW: 'Đánh giá sản phẩm', LIKE: 'Yêu thích sản phẩm' }
 export const DEAL_KINDS = [['SALE', 'Khuyến mại'], ['DISCOUNT', 'Giảm giá'], ['CLEARANCE', 'Thanh lý']]
 export const dealKindLabel = (k) => (DEAL_KINDS.find((x) => x[0] === k) || [k, k])[1]
 export const dealRemaining = (d) => d.quantity_limit == null ? null : Math.max(0, d.quantity_limit - d.sold_qty - d.reserved_qty)

@@ -54,7 +54,6 @@ export function Settings() {
     <button class="big" onClick=${saveAll}>Lưu cài đặt</button>
     <${InstallQrCard} />
     <${WebThemeCard} />
-    <${EngageCard} />
     <${AiBotCard} />
     <${BankAccountsCard} />
     <${ImageServerCard} />
@@ -203,28 +202,6 @@ const WEB_THEMES = [
   ['noel-sang', 'Giáng sinh sáng', 'Nền trắng tuyết, cành thông, quả châu đỏ', 'linear-gradient(150deg, #ffffff 45%, #d42a32 46%, #d42a32 70%, #2d6a2d 71%)'],
   ['tet', 'Tết Đinh Mùi', 'Đèn lồng, hoa mai, dê con. Tự bật 30/01 – 21/02/2027', 'radial-gradient(circle at 72% 30%, #ffd43b 0 14%, transparent 15%), linear-gradient(150deg, #d42a32, #6d0c12)']
 ]
-/** Điểm thưởng trên web khách: điểm danh mỗi ngày, viết đánh giá sản phẩm đã mua (server/danh_gia_yeu_thich_diem_danh.sql) */
-function EngageCard() {
-  const cur = { checkin_enabled: true, checkin_points: 1, checkin_bonus7: 5, review_points: 5, ...(app.settings.engage || {}) }
-  const [f, setF] = useState(cur)
-  const set = (k, v) => setF((o) => ({ ...o, [k]: v }))
-  const int = (v) => Math.max(0, Math.min(1000, Math.floor(Number(v) || 0)))
-  async function save() {
-    const v = { checkin_enabled: !!f.checkin_enabled, checkin_points: int(f.checkin_points), checkin_bonus7: int(f.checkin_bonus7), review_points: int(f.review_points) }
-    if (await attempt(async () => { await saveSetting('engage', v); return true }, 'Đã lưu điểm thưởng') !== undefined) setF(v)
-  }
-  return html`<div class="card col"><h2 style="margin:0">Điểm thưởng trên web khách</h2>
-    <div class="small muted">Chỉ khách đã xác minh tài khoản mới nhận điểm. Mỗi sản phẩm chỉ thưởng điểm đánh giá một lần.</div>
-    <label class="row"><input type="checkbox" checked=${f.checkin_enabled} onChange=${(e) => set('checkin_enabled', e.target.checked)} style="width:auto" />Bật điểm danh mỗi ngày</label>
-    <div class="grid g2">
-      <${Field} label="Điểm mỗi lần điểm danh"><input type="number" min="0" value=${f.checkin_points} onInput=${(e) => set('checkin_points', e.target.value)} /><//>
-      <${Field} label="Thưởng thêm ngày thứ 7 liên tiếp"><input type="number" min="0" value=${f.checkin_bonus7} onInput=${(e) => set('checkin_bonus7', e.target.value)} /><//>
-      <${Field} label="Điểm khi viết đánh giá sản phẩm đã mua"><input type="number" min="0" value=${f.review_points} onInput=${(e) => set('review_points', e.target.value)} /><//>
-    </div>
-    <div class="row"><div class="grow"></div><button onClick=${save}>Lưu điểm thưởng</button></div>
-  </div>`
-}
-
 // Mô hình cho trợ lý: [mã, tên, mô tả, chi phí ước tính mỗi câu trả lời]
 const AI_MODELS = [
   ['claude-haiku-5-5', 'Claude Haiku 5.5', 'Nhanh, rẻ nhất', 'khoảng 30-50 đ / câu'],
