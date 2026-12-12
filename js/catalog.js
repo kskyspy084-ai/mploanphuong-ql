@@ -98,6 +98,9 @@ async function load() {
   return mem
 }
 
+/** Bản đã lưu trên máy (đọc ngay, không chờ mạng); chưa có -> null */
+export const cachedCatalog = () => saved()
+
 /** after = true: phải đọc lại SAU thời điểm gọi (vừa sửa sản phẩm), không dùng lượt tải đang chạy */
 export function refreshCatalog(after = false) {
   if (running && !after) return running

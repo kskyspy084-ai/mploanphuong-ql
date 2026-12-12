@@ -5,6 +5,7 @@ const DRAFT_KEY = 'bs-receipt-draft'          // phiếu nhập "Lưu tạm" tr�
 import { CameraScanner, beep } from './pos.js'
 import { ProductForm } from './products.js'
 import { useProductSearch } from '../product-search.js'
+import { useCatalog } from '../catalog.js'
 
 /** Đọc hết theo trang 1.000 dòng (máy chủ giới hạn 1.000 dòng mỗi lần đọc) */
 async function pagesOf(page) {
@@ -30,10 +31,10 @@ export function Receipts() {
     const [from, to] = rangeOf(range)
     const receipts = await q(sb.from('purchase_receipts').select('*').gte('created_at', from).lte('created_at', to).order('created_at', { ascending: false }).limit(300))
     // Dòng hàng của các phiếu: để hiện "N mặt hàng • Số lượng" và tên hàng như KiotViet
-    const ids = receipts.map((r) => r.id), items = []
-    for (let i = 0; i < ids.length; i += 150) {
-      items.push(...await pagesOf((a, b) => sb.from('purchase_items').select('receipt_id,product_name,unit_name,quantity').in('receipt_id', ids.slice(i, i + 150)).order('id').range(a, b)))
-    }
+    const ids = receipts.map((r) => r.id), chunks = []
+    for (let i = 0; i < ids.length; i += 150) chunks.push(ids.slice(i, i + 150))
+    // các nhóm phiếu đọc cùng lúc (trước đây đọc lần lượt từng nhóm)
+    const items = (await Promise.all(chunks.map((c) => pagesOf((a, b) => sb.from('purchase_items').select('receipt_id,product_name,unit_name,quantity').in('receipt_id', c).order('id').range(a, b))))).flat()
     const byReceipt = {}
     for (const it of items) (byReceipt[it.receipt_id] ||= []).push(it)
     return receipts.map((r) => ({ ...r, items: byReceipt[r.id] || [] }))
@@ -88,11 +89,11 @@ export function Receipts() {
 
 /** Tạo phiếu nhập mới, hoặc sửa phiếu cũ (editing = { r, items }) */
 function NewReceipt({ onClose, onSaved, editing = null }) {
-  const { data, reload } = useAsync(async () => {
-    const [products, suppliers, units, cats] = await Promise.all([pagesOf((from, to) => sb.from('products').select('*').eq('active', true).order('name').order('id').range(from, to)), q(sb.from('suppliers').select('*').order('name')), pagesOf((from, to) => sb.from('product_units').select('*').eq('active', true).order('id').range(from, to)),
-      q(sb.from('categories').select('*').order('sort_order').order('name'))])
-    return { products, suppliers, units, cats }
-  })
+  // Hàng hóa lấy từ danh mục lưu trên máy (dùng chung với Bán hàng, mở phiếu là có ngay); chỉ tải nhà cung cấp
+  const cat = useCatalog()
+  const sup = useAsync(() => q(sb.from('suppliers').select('*').order('name')))
+  const data = useMemo(() => (cat.data && sup.data ? { products: cat.data.products.filter((p) => p.active), units: cat.data.units, cats: cat.data.cats, suppliers: sup.data } : null), [cat.data, sup.data])
+  const reload = cat.reload
   const [supplierId, setSupplierId] = useState(editing?.r?.supplier_id ? String(editing.r.supplier_id) : '')
   const [note, setNote] = useState(editing?.r?.note || '')
   // Thanh toán nhà cung cấp (giống KiotViet): giảm giá phiếu, tiền trả NCC, phương thức; phần còn lại tính vào công nợ

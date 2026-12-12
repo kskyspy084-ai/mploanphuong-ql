@@ -2,6 +2,7 @@ import { html, useState, useRef, useEffect, useMemo, q, sb, vnd, toast, displayN
 import { CameraScanner, beep } from './pos.js'
 import { ProductForm, PhotoCapture } from './products.js'
 import { useProductSearch } from '../product-search.js'
+import { cachedCatalog, refreshCatalog } from '../catalog.js'
 
 /**
  * Thêm ảnh nhanh: quét mã vạch -> hiện sản phẩm -> Tải ảnh / Chụp ảnh (lưu ngay).
@@ -72,10 +73,16 @@ export function QuickPhoto({ params = [] }) {
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const allowed = can('products')
 
+  // Danh sách chưa có ảnh lấy từ danh mục lưu trên máy (hiện ngay), rồi thay bằng bản mới tải ở nền.
+  // touched: sản phẩm vừa thêm / xóa ảnh trong lúc bản mới đang về -> giữ theo thao tác trên máy
+  const touched = useRef(new Map())
+  const pickMissing = (d) => d.products.filter((p) => touched.current.has(p.id) ? !touched.current.get(p.id) : !p.image_url)
   async function countMissing() {
     try {
-      const rows = await allRows((a, b) => sb.from('products').select('*').or('image_url.is.null,image_url.eq.').order('name').order('id').range(a, b))
-      setMissing(rows)
+      const old = await cachedCatalog()
+      if (old) { setMissing((m) => m ?? pickMissing(old)); setCats((c) => (c.length ? c : old.cats || [])) }
+      const d = await refreshCatalog(true)
+      setMissing(pickMissing(d)); setCats(d.cats || [])
     } catch (e) { toast('Không tải được danh sách chưa có ảnh: ' + e.message, true) }
   }
   // Lọc theo trạng thái kinh doanh (nhớ lựa chọn trên máy)
@@ -125,7 +132,6 @@ export function QuickPhoto({ params = [] }) {
   }, [])
   useEffect(() => {
     countMissing()
-    q(sb.from('categories').select('*').order('sort_order').order('name')).then(setCats).catch(() => {})
   }, [])
 
   async function lookup(raw, fromCamera = false) {
@@ -159,6 +165,7 @@ export function QuickPhoto({ params = [] }) {
       setPending(null)
       setProduct(p)
       setDone((d) => [p, ...d.filter((x) => x.id !== p.id)].slice(0, 30))
+      touched.current.set(p.id, true)
       if (!had) setMissing((m) => (m ? m.filter((x) => x.id !== p.id) : m))
       toast('Đã lưu ảnh cho ' + displayName(p))
     } catch (e) { toast(e.message, true) } finally { setUploading(false) }
@@ -191,7 +198,7 @@ export function QuickPhoto({ params = [] }) {
   const pick = (e) => { const f = e.target.files?.[0]; e.target.value = ''; savePhoto(f) }
   async function removePhoto() {
     if (!product?.image_url || !confirm('Bỏ ảnh của sản phẩm này?')) return
-    try { await q(sb.from('products').update({ image_url: '' }).eq('id', product.id)); const p = { ...product, image_url: '' }; setProduct(p); setMissing((m) => (m ? [p, ...m.filter((x) => x.id !== p.id)] : m)); toast('Đã bỏ ảnh') }
+    try { await q(sb.from('products').update({ image_url: '' }).eq('id', product.id)); const p = { ...product, image_url: '' }; touched.current.set(p.id, false); setProduct(p); setMissing((m) => (m ? [p, ...m.filter((x) => x.id !== p.id)] : m)); toast('Đã bỏ ảnh') }
     catch (e) { toast(e.message, true) }
   }
   function next() { setProduct(null); setChoices(null); setCode(''); if (touch) setScanning(true); else ref.current?.focus() }
