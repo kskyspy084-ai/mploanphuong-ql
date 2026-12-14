@@ -200,7 +200,7 @@ const WEB_THEMES = [
   ['gold', 'Đen – vàng kim', '', 'linear-gradient(150deg, #3a3129, #0f0e0d 60%, #b8903f)'],
   ['noel', 'Giáng sinh', 'Tuyết rơi, dây đèn, mũ Noel', 'linear-gradient(150deg, #b51f35, #7a0e20 55%, #0d2a20 56%)'],
   ['noel-sang', 'Giáng sinh sáng', 'Nền trắng tuyết, cành thông, quả châu đỏ', 'linear-gradient(150deg, #ffffff 45%, #d42a32 46%, #d42a32 70%, #2d6a2d 71%)'],
-  ['tet', 'Tết Đinh Mùi', 'Đèn lồng, hoa mai, dê con. Tự bật 30/01 – 21/02/2027', 'radial-gradient(circle at 72% 30%, #ffd43b 0 14%, transparent 15%), linear-gradient(150deg, #d42a32, #6d0c12)'],
+  ['tet', 'Tết Đinh Mùi', 'Đèn lồng, hoa mai, dê con. Để Tự động thì tự bật 30/01 – 21/02/2027', 'radial-gradient(circle at 72% 30%, #ffd43b 0 14%, transparent 15%), linear-gradient(150deg, #d42a32, #6d0c12)'],
   ['3d', 'Phòng trưng bày 3D', 'Kính nổi, vòng xoay hàng bán chạy, thẻ nghiêng theo tay', 'radial-gradient(circle at 30% 28%, #ffd0e2 0 10%, #ff6fa5 24%, transparent 26%), radial-gradient(120% 80% at 50% 0%, #5b1b4f, #1a0b1f)']
 ]
 // Mô hình cho trợ lý: [mã, tên, mô tả, chi phí ước tính mỗi câu trả lời]
@@ -332,25 +332,56 @@ function InstallQrCard() {
 }
 
 function WebThemeCard() {
-  const [cur, setCur] = useState(app.settings.web_theme?.theme || 'auto')
-  const [music, setMusic] = useState(app.settings.web_theme?.music !== false)
+  const wt = app.settings.web_theme || {}
+  // bản cũ lưu 'shop3d' như một giao diện: nay là Hồng – kem + bật cửa hàng 3D
+  const [cur, setCur] = useState(wt.theme === 'shop3d' ? 'rose' : (wt.theme || 'auto'))
+  const [music, setMusic] = useState(wt.music !== false)
+  const [shop3d, setShop3d] = useState(wt.theme === 'shop3d' || !!wt.shop3d)
+  const [hidden, setHidden] = useState(Array.isArray(wt.hidden) ? wt.hidden : [])
+  // Lưu cả bộ cài đặt; moi = true thì đổi mốc "at" để mọi khách đều đổi theo shop
+  const luu = (doi, moi, msg) => attempt(async () => {
+    await saveSetting('web_theme', { theme: cur, music, shop3d, hidden, ...doi, at: moi ? Date.now() : Number(app.settings.web_theme?.at) || 0 }); return true }, msg)
   async function pick(theme) {
     if (theme === cur) return
-    const ok = await attempt(async () => { await saveSetting('web_theme', { theme, at: Date.now(), music }); return true }, 'Đã đổi giao diện trang khách. Khách mở lại trang là thấy.')
+    const ok = await luu({ theme }, true, 'Đã đổi giao diện trang khách. Khách mở lại trang là thấy.')
     if (ok !== undefined) setCur(theme)
   }
-  // Bật/tắt nhạc không đổi mốc "at", để khách đã tự chọn giao diện trên máy mình không bị đổi lại
+  async function toggle3d(v) {
+    const ok = await luu({ shop3d: v }, true, v ? 'Đã bật cửa hàng 3D. Khách đang mở trang sẽ tự chuyển sang.' : 'Đã tắt cửa hàng 3D. Khách đang mở trang sẽ tự về giao diện thường.')
+    if (ok !== undefined) setShop3d(v)
+  }
+  // Bật/tắt nhạc, ẩn/hiện giao diện không đổi mốc "at", để khách đã tự chọn giao diện trên máy mình không bị đổi lại
   async function toggleMusic(v) {
-    const ok = await attempt(async () => { await saveSetting('web_theme', { theme: cur, at: Number(app.settings.web_theme?.at) || 0, music: v }); return true },
-      v ? 'Đã bật nhạc nền trên trang khách' : 'Đã tắt nhạc nền trên trang khách. Khách mở lại trang là hết nhạc.')
+    const ok = await luu({ music: v }, false, v ? 'Đã bật nhạc nền trên trang khách' : 'Đã tắt nhạc nền trên trang khách. Khách mở lại trang là hết nhạc.')
     if (ok !== undefined) setMusic(v)
+  }
+  async function toggleHidden(k, hien) {
+    const next = hien ? hidden.filter((x) => x !== k) : [...hidden, k]
+    const ten = (WEB_THEMES.find((t) => t[0] === k) || [])[1]
+    const ok = await luu({ hidden: next }, false, hien ? `Khách đã thấy lại giao diện ${ten}` : `Đã ẩn giao diện ${ten} với khách`)
+    if (ok !== undefined) setHidden(next)
   }
   return html`<div class="card col"><h2 style="margin:0">Giao diện trang khách</h2>
     <div class="small muted">Áp dụng cho mọi khách. Khách vẫn tự đổi được trên máy mình; lần sau shop đổi thì lại theo shop.</div>
     <div class="web-themes">${WEB_THEMES.map(([k, label, sub, bg]) => html`<button key=${k} type="button" class=${'web-theme' + (cur === k ? ' on' : '')} onClick=${() => pick(k)}>
       <span class="web-theme-sw" style=${{ background: bg }}></span>
       <span><b>${label}</b>${sub && html`<span class="small muted">${sub}</span>`}</span></button>`)}</div>
-    <label class="row" style="gap:10px;cursor:pointer;align-items:flex-start">
+    <div class="col" style="gap:6px">
+      <b>Giao diện khách được tự chọn</b>
+      <span class="small muted">Bỏ chọn để ẩn giao diện đó khỏi mục Giao diện ở trang Thành viên của khách. Khách đang dùng giao diện bị ẩn sẽ về giao diện của shop. Giao diện shop đang dùng thì khách luôn thấy.</span>
+      <div class="an-hien">${WEB_THEMES.filter(([k]) => k !== 'auto').map(([k, label, , bg]) => {
+        const dang = k === cur
+        return html`<label key=${k} class=${'an-hien-o' + (hidden.includes(k) && !dang ? ' an' : '')} title=${dang ? 'Giao diện shop đang dùng, khách luôn thấy' : ''}>
+          <input type="checkbox" checked=${dang || !hidden.includes(k)} disabled=${dang} onChange=${(e) => toggleHidden(k, e.target.checked)} />
+          <span class="web-theme-sw" style=${{ background: bg, width: '22px', height: '22px', borderRadius: '6px' }}></span>
+          <span>${label}${dang && html` <span class="small muted">(đang dùng)</span>`}</span></label>`
+      })}</div>
+    </div>
+    <label class="row" style="gap:10px;cursor:pointer;align-items:flex-start;flex-wrap:nowrap">
+      <input type="checkbox" style="width:auto;margin-top:3px" checked=${shop3d} onChange=${(e) => toggle3d(e.target.checked)} />
+      <span><b>Dạng cửa hàng 3D</b><span class="small muted" style="display:block">Khách dạo trong một cửa hàng 3D: kệ hàng, bàn bán chạy, quầy giỏ hàng, bảng tin. Cửa hàng được sơn theo giao diện đang chọn ở trên (Giáng sinh có cây thông, quả châu, tuyết rơi; Tết có đèn lồng). Bỏ chọn để dùng giao diện thường.</span></span>
+    </label>
+    <label class="row" style="gap:10px;cursor:pointer;align-items:flex-start;flex-wrap:nowrap">
       <input type="checkbox" style="width:auto;margin-top:3px" checked=${music} onChange=${(e) => toggleMusic(e.target.checked)} />
       <span><b>🎵 Nhạc nền trên trang khách</b><span class="small muted" style="display:block">Phát khi trang khách đang ở giao diện Giáng sinh hoặc Tết, có nút 🔔 để khách tự tắt. Bỏ chọn để tắt hẳn nhạc và ẩn nút này với mọi khách.</span></span>
     </label>

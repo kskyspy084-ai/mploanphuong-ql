@@ -761,3 +761,10 @@ button.mi-link { background: none; border: 0; box-shadow: none; color: var(--pri
 
 /* Nhắc cho phép ghi thư mục khi đến giờ sao lưu tự động */
 .autobackup-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 90; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; max-width: calc(100vw - 24px); background: #fff7e6; color: #7c2d12; border: 1px solid #f59e0b; border-radius: 12px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 14px; }
+
+/* Cài đặt > Giao diện trang khách: ẩn/hiện giao diện khách được tự chọn */
+.an-hien { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+.an-hien-o { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font-weight: 500; }
+.an-hien-o input { width: auto; margin: 0; }
+.an-hien-o.an { opacity: .55; }
+.an-hien-o.an span:last-child { text-decoration: line-through; }
