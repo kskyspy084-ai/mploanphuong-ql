@@ -200,7 +200,8 @@ const WEB_THEMES = [
   ['gold', 'Đen – vàng kim', '', 'linear-gradient(150deg, #3a3129, #0f0e0d 60%, #b8903f)'],
   ['noel', 'Giáng sinh', 'Tuyết rơi, dây đèn, mũ Noel', 'linear-gradient(150deg, #b51f35, #7a0e20 55%, #0d2a20 56%)'],
   ['noel-sang', 'Giáng sinh sáng', 'Nền trắng tuyết, cành thông, quả châu đỏ', 'linear-gradient(150deg, #ffffff 45%, #d42a32 46%, #d42a32 70%, #2d6a2d 71%)'],
-  ['tet', 'Tết Đinh Mùi', 'Đèn lồng, hoa mai, dê con. Tự bật 30/01 – 21/02/2027', 'radial-gradient(circle at 72% 30%, #ffd43b 0 14%, transparent 15%), linear-gradient(150deg, #d42a32, #6d0c12)']
+  ['tet', 'Tết Đinh Mùi', 'Đèn lồng, hoa mai, dê con. Tự bật 30/01 – 21/02/2027', 'radial-gradient(circle at 72% 30%, #ffd43b 0 14%, transparent 15%), linear-gradient(150deg, #d42a32, #6d0c12)'],
+  ['3d', 'Phòng trưng bày 3D', 'Kính nổi, vòng xoay hàng bán chạy, thẻ nghiêng theo tay', 'radial-gradient(circle at 30% 28%, #ffd0e2 0 10%, #ff6fa5 24%, transparent 26%), radial-gradient(120% 80% at 50% 0%, #5b1b4f, #1a0b1f)']
 ]
 // Mô hình cho trợ lý: [mã, tên, mô tả, chi phí ước tính mỗi câu trả lời]
 const AI_MODELS = [
