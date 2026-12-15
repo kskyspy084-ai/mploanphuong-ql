@@ -25,7 +25,7 @@ function lazy(file, name) {
 const preloadPages = () => ['pos', 'orders', 'products', 'customers'].forEach((f) => ROUTES.find((r) => r[0] === f)?.[4].preload?.().catch(() => {}))
 
 // Tăng số phiên bản mỗi lần cập nhật web quản lý.
-const APP_VERSION = '1.0.83'
+const APP_VERSION = '1.0.84'
 
 const ROUTES = [
   ['dashboard', 'Tổng quan', '🏠', false, Dashboard],
@@ -33,6 +33,7 @@ const ROUTES = [
   ['orders', 'Đơn hàng', '🧾', false, lazy('orders', 'Orders')],
   ['chat', 'Tin nhắn khách', '💬', false, Chat],
   ['kiotviet-transfer-orders', 'Xuất HĐ', '📤', 'import', lazy('kiotviet-transfer-orders', 'KiotVietTransferOrders')],
+  ['einvoices', 'Hóa đơn điện tử', '🧾', 'import', lazy('einvoices', 'EInvoices')],
   ['products', 'Sản phẩm', '💄', false, lazy('products', 'Products')],
   ['quick-photo', 'Thêm ảnh nhanh', '📸', 'products', lazy('quick-photo', 'QuickPhoto')],
   ['receipts', 'Nhập kho', '📦', 'receipts', lazy('receipts', 'Receipts')],
