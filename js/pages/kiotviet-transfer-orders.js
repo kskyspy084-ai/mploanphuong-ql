@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useRef, useAsync, sb, allRows, q, vnd, fmtDateTime, fmtDate, rangeOf, fromInputDate, toInputDate, DAY, RANGES, num, can, Loading, Modal, Chips, rpc, toast } from '../lib.js'
+import { html, useState, useEffect, useRef, useAsync, sb, allRows, q, vnd, fmtDateTime, fmtDate, rangeOf, fromInputDate, toInputDate, DAY, RANGES, num, can, Loading, Modal, Chips, rpc, toast, app, saveSetting } from '../lib.js'
 import { XlsxSheet } from '../xlsx.js'
 
 const PAGE = 100
@@ -19,6 +19,8 @@ function extRequest(type, payload = {}) {
     window.postMessage({ type, requestId, ...payload }, location.origin)
   })
 }
+const AUTO_KEY = 'kiotviet_auto_transfer'
+const parseAuto = (v) => { try { const o = typeof v === 'string' ? JSON.parse(v) : v; return { on: !!o?.on, since: Number(o?.since) || 0, by: o?.by || '' } } catch { return { on: false } } }
 const STATUS_TEXT = { READY: 'Chưa chuyển', REQUESTED: 'Chờ máy tính xuất', QUEUED: 'Chờ tạo trên KiotViet', DONE: 'Đã chuyển' }
 const lsGet = (k) => { try { return localStorage.getItem(k) } catch { return null } }
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch { /* bỏ qua */ } }
@@ -87,6 +89,29 @@ export function KiotVietTransferOrders() {
       .then(({ data }) => { if (alive && data) setUiHealth((cur) => (cur && (cur.checked_at || 0) > (data.checked_at || 0) ? cur : data)) }, () => {})
     return () => { alive = false }
   }, [refreshKey])
+  // Tự động chuyển sang KiotViet (store_settings.kiotviet_auto_transfer = { on, since, by }): bật thì máy trạm tự nhận cả
+  // hóa đơn "Chưa chuyển" vào Xuất HĐ từ lúc bật (không cần bấm nút); tắt thì chờ người tích chọn và bấm Chuyển.
+  const [auto, setAuto] = useState(null)                     // null: đang tải
+  const [autoSaving, setAutoSaving] = useState(false)
+  const autoRef = useRef(null); autoRef.current = auto
+  useEffect(() => {
+    let alive = true
+    sb.from('store_settings').select('value').eq('key', AUTO_KEY).maybeSingle()
+      .then(({ data }) => { if (alive) setAuto(parseAuto(data?.value)) }, () => { if (alive) setAuto({ on: false }) })
+    return () => { alive = false }
+  }, [refreshKey])
+  async function toggleAuto(on) {
+    if (on && !confirm('Bật tự động chuyển hóa đơn sang KiotViet?\n\nTừ bây giờ, hóa đơn vào mục Xuất HĐ sẽ được máy trạm tự chuyển sang KiotViet, không cần bấm nút.\nHóa đơn đã có trong Xuất HĐ từ trước vẫn chờ tích chọn và bấm Chuyển.')) return
+    setAutoSaving(true)
+    const value = on ? { on: true, since: Date.now(), by: app.user?.full_name || app.user?.username || '' } : { on: false, by: app.user?.full_name || app.user?.username || '' }
+    try {
+      await saveSetting(AUTO_KEY, value)
+      setAuto(value)
+      toast(on ? 'Đã bật tự động chuyển sang KiotViet' : 'Đã tắt tự động chuyển: hóa đơn chờ bấm nút Chuyển')
+      if (on) window.postMessage({ type: 'BSTORE_KV_STATION_NUDGE' }, location.origin)
+    } catch (e) { toast(e.message || 'Không lưu được cài đặt', true) }
+    finally { setAutoSaving(false) }
+  }
   const [hasExt, setHasExt] = useState(null)               // null: đang kiểm tra
   const [station, setStation] = useState(() => lsGet(STATION_KEY) === '1')
   const [stationInfo, setStationInfo] = useState('')
@@ -116,12 +141,18 @@ export function KiotVietTransferOrders() {
       try {
         const reqs = await q(sb.from('kiotviet_transfer_copies').select('*').eq('kiotviet_status', 'REQUESTED').eq('status', 'COMPLETED')
           .eq('kiotviet_error', '').order('kiotviet_requested_at', { ascending: true }).limit(20))
+        // Đang bật tự động chuyển: nhận thêm hóa đơn "Chưa chuyển" vào Xuất HĐ từ lúc bật
+        const a = autoRef.current
+        if (a?.on && a.since && reqs.length < 20) {
+          reqs.push(...await q(sb.from('kiotviet_transfer_copies').select('*').eq('kiotviet_status', 'READY').eq('status', 'COMPLETED')
+            .eq('kiotviet_error', '').gte('copied_at', a.since).order('copied_at', { ascending: true }).limit(20 - reqs.length)))
+        }
         if (!alive) return
-        if (!reqs.length) { setStationBusy(false); setStationInfo(`Đang chờ hóa đơn từ điện thoại… (kiểm tra lúc ${at})`); return }
+        if (!reqs.length) { setStationBusy(false); setStationInfo(`Đang chờ hóa đơn${a?.on ? ' (tự động chuyển đang bật)' : ' từ điện thoại'}… (kiểm tra lúc ${at})`); return }
         const r = await queueRowsRef.current(reqs, true)
         if (r && r.busy !== undefined) { setStationBusy(true); setStationInfo(`${at}: có ${reqs.length} hóa đơn chờ, nhưng tiện ích còn phiên cũ chưa xong${r.busy ? ' – ' + r.busy.replace(/ Mở trang Bán hàng.*$/, '') : ''}. Bấm “Mở phiên đang dở” để xử lý (làm tiếp hoặc Hủy phiên). Sẽ tự thử lại.`) }
         else if (setStationBusy(false), r === 'noext') setStationInfo(`${at}: không thấy tiện ích Chrome trên máy này.`)
-        else { setStationInfo(`${at}: đã nhận ${r} hóa đơn từ điện thoại, đang xuất trên KiotViet…`); setRefreshKey((v) => v + 1) }
+        else { setStationInfo(`${at}: đã nhận ${r} hóa đơn, đang xuất trên KiotViet…`); setRefreshKey((v) => v + 1) }
       } catch (e) { if (alive) setStationInfo(`${at}: lỗi khi nhận hóa đơn: ${e.message || 'không rõ'}`) }
       finally { busy = false; if (again && alive) { again = false; setTimeout(tick, 500) } }
     }
@@ -143,7 +174,8 @@ export function KiotVietTransferOrders() {
     const ch = sb.channel('xuathd-list-' + Math.random().toString(36).slice(2))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'kiotviet_transfer_copies' }, (p) => {
         // Tiện ích đang tự xuất nền: thấy HĐ điện thoại vừa gửi -> nhắc tiện ích chạy ngay (gần như tức thì khi web mở)
-        if (extManagedRef.current && p.new?.kiotviet_status === 'REQUESTED') window.postMessage({ type: 'BSTORE_KV_STATION_NUDGE' }, location.origin)
+        if (extManagedRef.current && (p.new?.kiotviet_status === 'REQUESTED' || (autoRef.current?.on && p.eventType === 'INSERT' && p.new?.kiotviet_status === 'READY')))
+          window.postMessage({ type: 'BSTORE_KV_STATION_NUDGE' }, location.origin)
         clearTimeout(t); t = setTimeout(() => setRefreshKey((v) => v + 1), 800)
       })
       .subscribe()
@@ -399,6 +431,18 @@ export function KiotVietTransferOrders() {
       <ul style="margin:6px 0 6px 18px;padding:0">${(uiHealth.problems || []).map((p) => html`<li>${p}</li>`)}</ul>
       <span class="muted">Tiện ích bản ${uiHealth.ext_version || '?'} • phát hiện lúc ${uiHealth.checked_at ? fmtDateTime(uiHealth.checked_at) : '?'}. Gửi danh sách này cho người phụ trách tiện ích để chỉnh lại. Cảnh báo tự tắt khi tiện ích kiểm tra lại thấy ổn và chuyển xong một hóa đơn.</span></div>`}
     ${uiHealth?.level !== 'broken' && uiHealth?.notice && html`<div class="alert warn small text">ℹ️ ${uiHealth.notice}</div>`}
+    <div class="card row" style="padding:10px 14px;gap:12px;flex-wrap:nowrap;align-items:center">
+      <div class="grow">
+        <b>Tự động chuyển sang KiotViet</b> ${auto === null ? '' : auto.on ? html`<span class="ok small">● Đang bật</span>` : html`<span class="muted small">○ Đang tắt</span>`}
+        <div class="small muted" style="margin-top:2px">${auto === null ? 'Đang tải…'
+          : auto.on ? html`Hóa đơn vào Xuất HĐ từ <b>${fmtDateTime(auto.since)}</b> được máy trạm tự chuyển sang KiotViet, không cần bấm nút${auto.by ? ` (bật bởi ${auto.by})` : ''}. Hóa đơn có từ trước: tích chọn rồi bấm Chuyển.`
+          : 'Hóa đơn chờ admin tích chọn rồi bấm Chuyển KiotViet / Gửi máy tính xuất.'}
+          ${!can('settings') && html` <span>Chỉ admin bật / tắt được.</span>`}</div>
+      </div>
+      <label class="switch" title=${auto?.on ? 'Đang bật – bấm để tắt' : 'Đang tắt – bấm để bật'}>
+        <input type="checkbox" checked=${!!auto?.on} disabled=${auto === null || autoSaving || !can('settings')} onChange=${(e) => { const on = e.target.checked; e.target.checked = !!auto?.on; toggleAuto(on) }} />
+        <span class="slider"></span></label>
+    </div>
     ${hasExt === false
       ? html`<div class=${'alert pri small text xhd-help' + (help ? ' open' : '')}>Máy này không có tiện ích Chrome chuyển KiotViet (điện thoại). Chọn hóa đơn rồi bấm <b>Gửi máy tính xuất</b>: máy tính ở shop (đang mở trang Xuất HĐ, bật “Máy này tự xuất HĐ”) sẽ tự chuyển sang KiotViet. Trang tự cập nhật trạng thái; lỗi (nếu có) hiện ngay dưới từng hóa đơn.</div>`
       : html`<div class=${'alert pri small xhd-help' + (help ? ' open' : '')}>Bản sao không làm thay đổi doanh thu, điểm hay tồn kho MỸ PHẨM LOAN PHƯƠNG. Chuyển qua tiện ích Chrome “Hỗ trợ chuyển KiotViet”: tiện ích điền đúng hàng và số lượng, chọn khách và phương thức thanh toán, đưa phần chênh lệch vào Giảm giá để Khách cần trả trên KiotViet bằng tổng tiền MỸ PHẨM LOAN PHƯƠNG. Bật “Tự bấm THANH TOÁN khi khớp” trong khung tiện ích để chạy liên tục (khớp hết mới tự thanh toán, lệch thì dừng); hàng / khách chưa có trên KiotViet được tự tạo, hàng thiếu tồn được tự kiểm kho nâng tồn nếu bật trong khung tiện ích.</div>`}
