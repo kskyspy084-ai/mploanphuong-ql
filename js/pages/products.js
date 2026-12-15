@@ -9,10 +9,10 @@ import { CameraScanner, beep } from './pos.js'
 import { DetailsCard, DetailsBulk } from './product-details.js'
 
 /** Ô nhập mã có nút 📷 quét bằng camera. Máy quét cầm tay thì chỉ cần bấm vào ô rồi quét. */
-function ScanInput({ value, onChange, onScanned, title = 'Quét mã vạch', disabled = false }) {
+function ScanInput({ value, onChange, onScanned, title = 'Quét mã vạch', disabled = false, placeholder = '', caps = true }) {
   const [open, setOpen] = useState(false)
   return html`<div class="row" style="flex-wrap:nowrap;gap:6px">
-    <input class="grow" style="min-width:0" value=${value} disabled=${disabled} inputmode="text" autocapitalize="characters"
+    <input class="grow" style="min-width:0" value=${value} disabled=${disabled} inputmode="text" autocapitalize=${caps ? 'characters' : 'sentences'} placeholder=${placeholder}
       onInput=${(e) => onChange(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); if (e.target.value.trim()) { beep(); onScanned?.(e.target.value.trim()) } } }} />
     <button type="button" class="soft qr-btn" title="Quét mã vạch bằng camera" aria-label="Quét mã vạch" disabled=${disabled} onClick=${() => setOpen(true)}><${QrIcon} /></button>
     ${open && html`<${CameraScanner} title=${title} onClose=${() => setOpen(false)} onDetected=${(code) => { setOpen(false); onChange(code); onScanned?.(code) }} />`}
@@ -116,6 +116,19 @@ export function Products() {
   const [limit, setLimit] = useState(ROWS)
   useEffect(() => setLimit(ROWS), [term, cat])
 
+  // Quét mã vạch (camera hoặc máy quét cầm tay + Enter): trùng đúng SKU / mã vạch của sản phẩm hay đơn vị -> mở luôn sản phẩm đó
+  function openByCode(raw) {
+    const code = String(raw || '').trim().toLowerCase()
+    if (!code || !data) return
+    const same = (v) => String(v || '').trim().toLowerCase() === code
+    const ids = new Set(data.products.filter((p) => same(p.sku) || same(p.barcode)).map((p) => Number(p.id)))
+    for (const u of data.units) if (same(u.sku) || same(u.barcode)) ids.add(Number(u.product_id))
+    setCat({ group: 'all', child: null })            // sản phẩm tìm được có thể nằm ngoài danh mục đang lọc
+    if (ids.size === 1) setOpenId([...ids][0])
+    else if (!ids.size) toast(`Chưa có sản phẩm nào có mã ${String(raw).trim()}`, true)
+    // nhiều sản phẩm trùng mã: để danh sách kết quả tìm kiếm hiện ra cho chọn
+  }
+
   async function exportProducts() {
     if (!data) return
     setExporting(true)
@@ -168,7 +181,8 @@ export function Products() {
       <button class="ghost" disabled=${exporting} onClick=${exportProducts}>${exporting ? 'Đang xuất…' : '⬇️ Xuất Excel'}</button>
       ${can('products') && html`<button class="ghost" onClick=${() => setBulkDetails(true)}>✨ Chi tiết bằng AI</button>`}
       ${can('products') && html`<button class="ghost" onClick=${() => setManagingCats(true)}>Danh mục</button><a class="btn-link soft" href="#/quick-photo">📸 Thêm ảnh nhanh</a><button onClick=${() => setEditing({})}>+ Thêm sản phẩm</button>`}</div>
-    <input placeholder="Tìm tên, nhu cầu (trị mụn, kcn…), SKU, mã vạch" value=${term} onInput=${(e) => setTerm(e.target.value)} />
+    <${ScanInput} title="Quét mã vạch để tìm sản phẩm" caps=${false} placeholder="Tìm tên, nhu cầu (trị mụn, kcn…), SKU, mã vạch — hoặc bấm nút quét"
+      value=${term} onChange=${setTerm} onScanned=${openByCode} />
     <${CategoryChips} cats=${data.cats} items=${data.products} value=${cat} onChange=${setCat} />
     <div class="muted small">${num(list.length)} sản phẩm${cat.group !== 'all' ? ' trong ' + (cat.child ? catPath(catTree(data.cats), cat.child) : (catTree(data.cats).byId[cat.group]?.name || 'Sản phẩm khác')) : ''}</div>
     <div class="card table-wrap"><table>
