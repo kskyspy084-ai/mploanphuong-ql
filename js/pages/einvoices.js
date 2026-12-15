@@ -1,3 +1,4 @@
+import { openEInvoice } from '../einvoice-print.js'
 import { html, useState, useEffect, useAsync, sb, q, vnd, num, fmtDateTime, rangeOf, RANGES, can, Loading, Modal, Field, Chips, rpc, toast, saveSetting } from '../lib.js'
 
 // Hóa đơn điện tử: xuất thẳng từ BeautyStore (server/hoa_don_dien_tu.sql + Edge Function einvoice-issue).
@@ -110,7 +111,8 @@ export function EInvoices() {
             <td><b>${r.order.code}</b><div class="muted small">${fmtDateTime(r.order.created_at)}${r.order.status !== 'COMPLETED' ? ' • đơn đã hủy' : ''}</div></td>
             <td>${r.order.customer_name}<div class="muted small">${r.order.customer_phone}</div></td>
             <td><span class=${'tag ' + (stuck(r) ? 'bad' : cls)}>${stuck(r) ? 'Kẹt khi xuất' : label}</span>
-              ${r.inv?.status === 'ISSUED' && html`<div class="small">Số <b>${r.inv.invoice_no}</b>${r.inv.provider === 'thu' ? html` <span class="muted">(thử)</span>` : ''}</div>`}
+              ${r.inv?.status === 'ISSUED' && html`<div class="small">Số <b>${r.inv.invoice_no}</b>${r.inv.provider === 'thu' ? html` <span class="muted">(thử)</span>` : ''}
+                <button type="button" class="ghost sm" title="Xem / in hóa đơn" onClick=${(e) => { e.stopPropagation(); openEInvoice(r.inv, cfg) }}>🖨️</button></div>`}
               ${r.inv?.status === 'ERROR' && html`<div class="bad small" style="max-width:320px">${r.inv.error}</div>`}
               ${r.inv?.status === 'ERROR' && can('import') && html`<button type="button" class="ghost sm" style="margin-top:4px" onClick=${(e) => { e.stopPropagation(); issue([r.order.id]) }}>↻ Thử lại</button>`}</td>
             <td class="right bold">${vnd(r.order.total)}</td></tr>` })}</tbody></table>
@@ -158,6 +160,7 @@ function EInvoiceDetail({ row, cfg, onClose, onIssue, onChanged }) {
         <div class="row"><button class="soft" disabled=${saving || !can('import')} onClick=${saveBuyer}>${saving ? 'Đang lưu…' : 'Lưu người mua'}</button></div></div>`}
       <div class="row">
         ${canIssue && html`<button disabled=${!can('import')} onClick=${onIssue}>${inv?.status === 'ERROR' ? '↻ Thử lại' : `🧾 Xuất HĐĐT${cfg?.provider === 'thu' ? ' (thử)' : ''}`}</button>`}
+        ${inv && inv.status === 'ISSUED' && html`<button class="soft" onClick=${() => openEInvoice(inv, cfg)}>🖨️ Xem / in hóa đơn</button>`}
         ${inv && inv.status !== 'CANCELLED' && inv.status !== 'ISSUING' && can('import') && html`<button class="ghost" onClick=${cancel}>Hủy hóa đơn</button>`}
         <span class="grow"></span><button class="ghost" onClick=${onClose}>Đóng</button></div>
       ${inv?.log?.length > 0 && html`<details class="small muted"><summary>Nhật ký</summary>${inv.log.map((l) => html`<div>${fmtDateTime(l.at)} • ${l.result}${l.invoice_no ? ' ' + l.invoice_no : ''}${l.error ? ' — ' + l.error : ''}${l.by ? ' (' + l.by + ')' : ''}</div>`)}</details>`}
