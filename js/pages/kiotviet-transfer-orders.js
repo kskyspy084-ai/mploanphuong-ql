@@ -22,6 +22,9 @@ function extRequest(type, payload = {}) {
 const AUTO_KEY = 'kiotviet_auto_transfer'
 const parseAuto = (v) => { try { const o = typeof v === 'string' ? JSON.parse(v) : v; return { on: !!o?.on, since: Number(o?.since) || 0, by: o?.by || '' } } catch { return { on: false } } }
 const STATUS_TEXT = { READY: 'Chưa chuyển', REQUESTED: 'Chờ máy tính xuất', QUEUED: 'Chờ tạo trên KiotViet', DONE: 'Đã chuyển' }
+const STALL_MS = 8 * 60000                        // phiên không tiến lên quá 8 phút = treo
+const OFFLINE_MS = 3 * 60000                      // máy trạm báo mỗi phút; quá 3 phút không báo = mất liên lạc
+const ago = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? 'vừa xong' : m < 60 ? `${m} phút trước` : m < 1440 ? `${Math.floor(m / 60)} giờ ${m % 60} phút trước` : `${Math.floor(m / 1440)} ngày trước` }
 const lsGet = (k) => { try { return localStorage.getItem(k) } catch { return null } }
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch { /* bỏ qua */ } }
 
@@ -111,6 +114,39 @@ export function KiotVietTransferOrders() {
       if (on) window.postMessage({ type: 'BSTORE_KV_STATION_NUDGE' }, location.origin)
     } catch (e) { toast(e.message || 'Không lưu được cài đặt', true) }
     finally { setAutoSaving(false) }
+  }
+  // Tình hình các máy trạm (tiện ích 1.18.0+ báo mỗi phút vào kiotviet_stations): đang xuất, lỗi, treo; ra lệnh hủy phiên
+  const [stations, setStations] = useState(null)             // null: chưa tải / máy chủ chưa chạy SQL theo dõi
+  const [nowTick, setNowTick] = useState(Date.now())
+  useEffect(() => {
+    let alive = true
+    const load = () => sb.from('kiotviet_stations').select('*').order('reported_at', { ascending: false })
+      .then(({ data, error }) => { if (alive) setStations(error ? null : (data || []).filter((s) => s.reported_at && Date.now() - s.reported_at < 7 * DAY)) }, () => {})
+    load()
+    const id = setInterval(() => { setNowTick(Date.now()); load() }, 30000)
+    const ch = sb.channel('xuathd-tram-' + Math.random().toString(36).slice(2))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'kiotviet_stations' }, () => load())
+      .subscribe()
+    return () => { alive = false; clearInterval(id); sb.removeChannel(ch) }
+  }, [refreshKey])
+  async function cancelStationSession(st) {
+    if (!confirm(`Hủy phiên xuất HĐ đang chạy trên máy trạm "${st.name || 'máy trạm'}"?\n\n- Máy trạm nhận lệnh trong khoảng 1 phút, đóng cửa sổ KiotViet ngầm (bỏ giỏ hàng đang điền dở).\n- Hóa đơn đang xuất dở (${st.current_code || '?'}) sẽ ghi lỗi để bạn kiểm tra trên KiotViet đã thanh toán chưa: CHƯA thì bấm "Thử lại", RỒI thì đừng thử lại (sẽ trùng).\n- Các hóa đơn chưa tới lượt về "Chưa chuyển".`)) return
+    try { await rpc('request_kiotviet_station_cancel', { p_auth_id: st.auth_id }); toast('Đã gửi lệnh hủy phiên. Máy trạm sẽ hủy trong khoảng 1 phút.'); setStations((list) => (list || []).map((x) => x.auth_id === st.auth_id ? { ...x, cancel_requested_at: Date.now(), cancel_done_at: null } : x)) }
+    catch (e) { toast(e.message || 'Không gửi được lệnh hủy', true) }
+  }
+  const busyIds = new Set((stations || []).filter((s) => s.busy && nowTick - (s.reported_at || 0) < OFFLINE_MS).flatMap((s) => s.order_ids || []).map(Number))
+  async function retryRows(ids) {
+    const picked = rows.filter((o) => ids.includes(o.source_order_id) && o.status === 'COMPLETED' && o.kiotviet_status !== 'DONE' && (o.kiotviet_error || o.kiotviet_status === 'QUEUED'))
+    if (!picked.length) { setSelectionMessage('Chỉ thử lại được hóa đơn đang lỗi hoặc đang kẹt ở "Chờ tạo trên KiotViet".'); return }
+    const running = picked.filter((o) => busyIds.has(Number(o.source_order_id)))
+    if (running.length) { setSelectionMessage(`Hóa đơn ${running.map((o) => o.code).join(', ')} đang nằm trong phiên máy trạm đang chạy. Bấm "Hủy phiên" ở khung Máy trạm trước rồi mới thử lại.`); return }
+    if (!confirm(`Thử lại ${picked.length} hóa đơn (${picked.map((o) => o.code).slice(0, 5).join(', ')}${picked.length > 5 ? '…' : ''})?\n\nMáy trạm sẽ xuất lại sang KiotViet trong khoảng 1 phút.\nCHỈ thử lại khi đã kiểm tra trên KiotViet hóa đơn đó CHƯA được thanh toán, nếu không sẽ bị trùng.`)) return
+    try {
+      const count = await rpc('retry_kiotviet_transfer_copies', { p_source_order_ids: picked.map((o) => o.source_order_id) })
+      setSelectionMessage(`Đã đưa ${num(count)} hóa đơn về "Chờ máy tính xuất". Máy trạm sẽ xuất lại trong khoảng 1 phút.`)
+      window.postMessage({ type: 'BSTORE_KV_STATION_NUDGE' }, location.origin)
+      setSelectedIds([]); setRefreshKey((v) => v + 1)
+    } catch (e) { setSelectionMessage(e.message || 'Không thử lại được.') }
   }
   const [hasExt, setHasExt] = useState(null)               // null: đang kiểm tra
   const [station, setStation] = useState(() => lsGet(STATION_KEY) === '1')
@@ -415,6 +451,9 @@ export function KiotVietTransferOrders() {
   const isSel = (o) => selectedIds.includes(o.source_order_id)
   const selectedQueued = rows.filter((o) => isSel(o) && o.kiotviet_status === 'QUEUED').length
   const selectedRequested = rows.filter((o) => isSel(o) && o.kiotviet_status === 'REQUESTED').length
+  const canRetry = (o) => o.status === 'COMPLETED' && o.kiotviet_status !== 'DONE' && (!!o.kiotviet_error || o.kiotviet_status === 'QUEUED')
+  const selectedRetry = rows.filter((o) => isSel(o) && canRetry(o)).length
+  const errorRows = rows.filter((o) => o.status === 'COMPLETED' && o.kiotviet_status !== 'DONE' && o.kiotviet_error)
   // Máy có tiện ích: chuyển được cả HĐ "Chưa chuyển" và "Chờ máy tính xuất". Điện thoại: chỉ gửi yêu cầu cho HĐ "Chưa chuyển".
   const selectedReady = rows.filter((o) => isSel(o) && (o.kiotviet_status === 'READY' || (hasExt && o.kiotviet_status === 'REQUESTED'))).length
   const statusTag = (o) => o.status === 'CANCELLED'
@@ -443,6 +482,34 @@ export function KiotVietTransferOrders() {
         <input type="checkbox" checked=${!!auto?.on} disabled=${auto === null || autoSaving || !can('settings')} onChange=${(e) => { const on = e.target.checked; e.target.checked = !!auto?.on; toggleAuto(on) }} />
         <span class="slider"></span></label>
     </div>
+    ${stations && stations.length > 0 && html`<div class="card col" style="padding:10px 14px;gap:8px">
+      <b>Máy trạm xuất HĐ</b>
+      ${stations.map((st) => {
+        const off = nowTick - (st.reported_at || 0) > OFFLINE_MS
+        const stall = st.busy && nowTick - (st.progress_at || st.started_at || 0) > STALL_MS
+        const cancelWait = st.cancel_requested_at && !(st.cancel_done_at >= st.cancel_requested_at)
+        const bad = off || stall || st.stuck_error || (st.busy && !st.worker_open)
+        return html`<div class="col" style="gap:4px;border-top:1px solid var(--line,#eee);padding-top:6px">
+          <div class="row" style="gap:8px;align-items:center">
+            <span class=${off ? 'bad' : bad ? 'warn' : 'ok'}>●</span>
+            <b>${st.name || 'Máy trạm'}</b>
+            <span class="small muted">${off ? `Mất liên lạc — báo lần cuối ${ago(nowTick - st.reported_at)}` : `Báo ${ago(nowTick - st.reported_at)}`} • tiện ích ${st.ext_version || '?'}${st.enabled ? '' : ' • đang TẮT tự xuất'}</span>
+            <span class="grow"></span>
+            ${st.busy && !cancelWait && html`<button type="button" class="ghost sm" disabled=${!can('import')} onClick=${() => cancelStationSession(st)}>Hủy phiên</button>`}
+          </div>
+          ${st.busy
+            ? html`<div class="small">Đang xuất <b>${Math.min(st.done + 1, st.total)}/${st.total}</b> hóa đơn${st.current_code ? html` — đang làm <b>${st.current_code}</b>` : ''} • bắt đầu ${st.started_at ? fmtDateTime(st.started_at) : '?'}</div>`
+            : html`<div class="small muted">${st.info || 'Đang chờ hóa đơn'}</div>`}
+          ${st.busy && st.info && html`<div class="small muted">${st.info}</div>`}
+          ${st.stuck_error && html`<div class="small bad">⚠️ ${st.stuck_error}</div>`}
+          ${stall && !st.stuck_error && html`<div class="small bad">⚠️ Phiên đứng ${ago(nowTick - (st.progress_at || st.started_at)).replace(' trước', '')} ở hóa đơn ${st.current_code || '?'} (treo). Hủy phiên rồi thử lại.</div>`}
+          ${st.busy && !st.worker_open && html`<div class="small bad">⚠️ Cửa sổ KiotViet ngầm đã bị đóng khi đang xuất.</div>`}
+          ${off && html`<div class="small bad">Chrome máy trạm hoặc máy tính ở shop có thể đang tắt / mất mạng. Lệnh hủy phiên chỉ được thực hiện khi máy trạm chạy lại.</div>`}
+          ${cancelWait && html`<div class="small warn">Đã gửi lệnh hủy phiên lúc ${fmtDateTime(st.cancel_requested_at)}${st.cancel_requested_by ? ` (${st.cancel_requested_by})` : ''} — chờ máy trạm thực hiện…</div>`}
+          ${!cancelWait && st.cancel_done_at && nowTick - st.cancel_done_at < 30 * 60000 && html`<div class="small ok">Đã hủy phiên lúc ${fmtDateTime(st.cancel_done_at)}. ${st.cancel_note}</div>`}
+        </div>`
+      })}
+    </div>`}
     ${hasExt === false
       ? html`<div class=${'alert pri small text xhd-help' + (help ? ' open' : '')}>Máy này không có tiện ích Chrome chuyển KiotViet (điện thoại). Chọn hóa đơn rồi bấm <b>Gửi máy tính xuất</b>: máy tính ở shop (đang mở trang Xuất HĐ, bật “Máy này tự xuất HĐ”) sẽ tự chuyển sang KiotViet. Trang tự cập nhật trạng thái; lỗi (nếu có) hiện ngay dưới từng hóa đơn.</div>`
       : html`<div class=${'alert pri small xhd-help' + (help ? ' open' : '')}>Bản sao không làm thay đổi doanh thu, điểm hay tồn kho MỸ PHẨM LOAN PHƯƠNG. Chuyển qua tiện ích Chrome “Hỗ trợ chuyển KiotViet”: tiện ích điền đúng hàng và số lượng, chọn khách và phương thức thanh toán, đưa phần chênh lệch vào Giảm giá để Khách cần trả trên KiotViet bằng tổng tiền MỸ PHẨM LOAN PHƯƠNG. Bật “Tự bấm THANH TOÁN khi khớp” trong khung tiện ích để chạy liên tục (khớp hết mới tự thanh toán, lệch thì dừng); hàng / khách chưa có trên KiotViet được tự tạo, hàng thiếu tồn được tự kiểm kho nâng tồn nếu bật trong khung tiện ích.</div>`}
@@ -466,9 +533,12 @@ export function KiotVietTransferOrders() {
       <span class="muted small xhd-d">Lấy hóa đơn chuyển khoản chưa lưu trong khoảng ngày đang chọn.</span></div>
     ${archiveMessage && html`<div class="alert pri small">${archiveMessage}</div>`}
     ${selectionMessage && html`<div class="alert pri small">${selectionMessage}</div>`}
+    ${errorRows.length > 0 && html`<div class="alert bad small row" style="gap:8px;align-items:center"><span class="grow">⚠️ Có <b>${errorRows.length}</b> hóa đơn chuyển KiotViet bị lỗi: ${errorRows.slice(0, 5).map((o) => o.code).join(', ')}${errorRows.length > 5 ? '…' : ''}. Xem lỗi dưới từng hóa đơn, sửa xong thì chọn và bấm "Thử lại".</span>
+      <button type="button" class="ghost sm" onClick=${() => setSelectedIds(errorRows.map((o) => o.source_order_id))}>Chọn các HĐ lỗi</button></div>`}
     ${loading && !data ? html`<${Loading} />` : error ? html`<div class="card bad">Không tải được hóa đơn: ${error}</div>` : html`
       <div class="row muted small xhd-acts"><span class="xhd-sum">${num(rows.length)} bản sao hóa đơn • Tổng ${vnd(rows.reduce((sum, o) => sum + Number(o.total || 0), 0))}</span>
         <span class="grow xhd-d"></span><button class="ghost" disabled=${!selectedIds.length || deletingSelected || queueingSelected || !can('import')} onClick=${deleteSelectedCopies}>${deletingSelected ? 'Đang xóa…' : `Xóa bản sao (${selectedIds.length})`}</button>
+        ${selectedRetry > 0 && html`<button class="ghost" disabled=${!can('import')} onClick=${() => retryRows(selectedIds)}>↻ Thử lại (${selectedRetry})</button>`}
         ${selectedQueued + selectedRequested > 0 && html`<button class="ghost" disabled=${!can('import')} onClick=${unqueueSelected}>${selectedQueued ? 'Đưa về chưa chuyển' : 'Hủy yêu cầu xuất'} (${selectedQueued + selectedRequested})</button>`}
         <button disabled=${!selectedReady || selectedQueued > 0 || deletingSelected || queueingSelected || !can('import') || hasExt === null} onClick=${queueSelectedForKiotViet}>${queueingSelected ? 'Đang chuẩn bị…' : hasExt === false ? `Gửi máy tính xuất (${selectedReady})` : `Chuyển KiotViet (${selectedReady})`}</button></div>
       <div class="card table-wrap xhd-list"><table>
@@ -477,7 +547,8 @@ export function KiotVietTransferOrders() {
           <td class="x-ck"><input type="checkbox" aria-label=${'Chọn bản sao ' + o.code} disabled=${!selectable(o)} checked=${selectedIds.includes(o.source_order_id)} onClick=${(e) => e.stopPropagation()} onChange=${(e) => setSelectedIds((ids) => e.target.checked ? [...new Set([...ids, o.source_order_id])] : ids.filter((id) => id !== o.source_order_id))} /></td><td class="x-code"><b>${o.code}</b></td><td class="nowrap x-time">${fmtDateTime(o.created_at)}</td>
           <td class="x-cus">${o.customer_name}<div class="muted small">${o.customer_phone}</div></td><td class="x-pay">${o.payment_method}${o.bank_account ? html`<div class="muted small">${o.bank_account.bank} • ${o.bank_account.number}</div>` : ''}</td>
           <td class="small x-user">${o.user_name}</td><td class="x-st"><span class=${'tag ' + statusCls(o)}>${statusTag(o)}</span>${o.kiotviet_transferred_at ? html`<div class="muted small x-done">${fmtDateTime(o.kiotviet_transferred_at)}</div>` : ''}
-            ${o.kiotviet_error && o.kiotviet_status !== 'DONE' ? html`<div class="bad small x-err" style="max-width:320px">Lỗi: ${o.kiotviet_error}</div>` : ''}</td>
+            ${o.kiotviet_error && o.kiotviet_status !== 'DONE' ? html`<div class="bad small x-err" style="max-width:320px">Lỗi: ${o.kiotviet_error}</div>` : ''}
+            ${canRetry(o) && can('import') && html`<button type="button" class="ghost sm" style="margin-top:4px" onClick=${(e) => { e.stopPropagation(); retryRows([o.source_order_id]) }}>↻ Thử lại</button>`}</td>
           <td class="right bold x-total">${vnd(o.total)}</td></tr>`)}</tbody>
       </table>
       ${rows.length > shown.length && html`<div class="center" style="margin-top:10px"><button class="ghost" onClick=${() => setLimit(limit + PAGE)}>Tải thêm</button></div>`}
