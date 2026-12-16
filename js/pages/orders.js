@@ -19,19 +19,29 @@ export function Orders({ params }) {
   useEffect(() => { const h = setTimeout(() => { setSearch(term.trim()); setLimit(PAGE) }, 350); return () => clearTimeout(h) }, [term])
   useEffect(() => { setSelectedIds([]); setCopyMessage('') }, [range, search, paymentFilter, bankFilter])
 
-  const { data, loading, reload } = useAsync(async () => {
+  // Chỉ tải MỘT TRANG từ máy chủ (mới nhất trước); "Tải thêm" nâng limit rồi tải lại.
+  const { data: rows, loading, reload: reloadRows } = useAsync(async () => {
     const [from, to] = rangeOf(range)
-    const rows = await allRows((f, t) => {
-      let query = sb.from('orders').select('*').gte('created_at', from).lte('created_at', to).order('created_at', { ascending: false }).range(f, t)
-      if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
-      if (paymentFilter !== 'all') query = query.eq('payment_method', paymentFilter)
-      if (bankFilter !== 'all') query = query.eq('bank_account->>number', bankFilter)
-      return query
-    })
-    return { rows, sum: { total_count: rows.length, completed_count: rows.filter((o) => o.status === 'COMPLETED').length,
-      completed_total: rows.filter((o) => o.status === 'COMPLETED').reduce((n, o) => n + Number(o.total || 0), 0) } }
+    let query = sb.from('orders').select('*').gte('created_at', from).lte('created_at', to).order('created_at', { ascending: false }).range(0, limit - 1)
+    if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
+    if (paymentFilter !== 'all') query = query.eq('payment_method', paymentFilter)
+    if (bankFilter !== 'all') query = query.eq('bank_account->>number', bankFilter)
+    return await q(query)
+  }, [range, search, paymentFilter, bankFilter, limit])
+  // Tổng số đơn + doanh thu tính trên máy chủ (không phụ thuộc số dòng đã tải).
+  // Nếu RPC orders_summary chưa được chạy trên máy chủ -> trả null, màn hình tự đếm trên phần đã tải.
+  const { data: sum, reload: reloadSum } = useAsync(async () => {
+    try {
+      const [from, to] = rangeOf(range)
+      const r = await rpc('orders_summary', { p_from: from, p_to: to, p_search: search || null, p_payment: paymentFilter, p_bank: bankFilter })
+      return r?.[0] || { total_count: 0, completed_count: 0, completed_total: 0 }
+    } catch { return null }
   }, [range, search, paymentFilter, bankFilter])
-  const shown = (data?.rows || []).slice(0, limit)
+  const reload = () => { reloadRows(); reloadSum() }
+  const shown = rows || []
+  const done = shown.filter((o) => o.status === 'COMPLETED')
+  const sumView = sum || { total_count: shown.length, completed_count: done.length, completed_total: done.reduce((n, o) => n + Number(o.total || 0), 0) }
+  const hasMore = shown.length >= limit && (!sum || sum.total_count > shown.length)
   const selectableShown = shown.filter((o) => o.status === 'COMPLETED' && ['Chuyển khoản', 'Tiền mặt'].includes(o.payment_method))
 
   async function copySelectedOrders() {
@@ -96,8 +106,8 @@ export function Orders({ params }) {
       ${bankAccounts().length > 0 && html`<select class="ord-pay" value=${bankFilter} onChange=${(e) => { setBankFilter(e.target.value); setLimit(PAGE) }} aria-label="Lọc theo tài khoản nhận chuyển khoản">
         <option value="all">Mọi tài khoản</option>${bankAccounts().map((b) => html`<option value=${b.number}>${b.bank} • ${b.number}</option>`)}</select>`}
       <button class="ghost ord-export" aria-label="Xuất Excel" disabled=${exporting} onClick=${exportOrders}>${exporting ? html`<span class="ord-d">Đang xuất…</span><span class="ord-m">…</span>` : html`⬇️ <span class="ord-d">Xuất Excel</span><span class="ord-m">Excel</span>`}</button></div>
-    ${loading && !data ? html`<${Loading} />` : html`
-      <div class="row muted small ord-sum"><span>${data.sum.total_count} đơn<span class="ord-d">${paymentFilter !== 'all' ? ' • ' + paymentFilter : ''}${bankFilter !== 'all' ? ' • TK ' + bankFilter : ''}</span><span class=${data.sum.completed_count === data.sum.total_count ? 'ord-d' : ''}> • ${data.sum.completed_count} hoàn thành</span> • <span class="ord-d">Doanh thu </span><b class="pri">${vnd(data.sum.completed_total)}</b></span>
+    ${loading && !rows ? html`<${Loading} />` : html`
+      <div class="row muted small ord-sum"><span>${sumView.total_count}${!sum && hasMore ? '+' : ''} đơn<span class="ord-d">${paymentFilter !== 'all' ? ' • ' + paymentFilter : ''}${bankFilter !== 'all' ? ' • TK ' + bankFilter : ''}</span><span class=${sumView.completed_count === sumView.total_count ? 'ord-d' : ''}> • ${sumView.completed_count} hoàn thành</span> • <span class="ord-d">Doanh thu </span><b class="pri">${vnd(sumView.completed_total)}</b></span>
         <span class="grow"></span><button disabled=${!selectedIds.length || copyingSelected} onClick=${copySelectedOrders}>${copyingSelected ? 'Đang tạo bản sao…' : `Tạo bản sao lưu (${selectedIds.length})`}</button></div>
       ${copyMessage && html`<div class="alert pri small">${copyMessage}</div>`}
       <div class="card table-wrap xhd-list ord-list"><table>
@@ -108,7 +118,7 @@ export function Orders({ params }) {
           <td class="nowrap x-time">${fmtDateTime(o.created_at)}</td><td class="x-cus">${o.customer_name}<div class="muted small">${o.customer_phone}</div></td>
           <td class="x-pay">${o.payment_method}${o.bank_account ? html`<div class="muted small">${o.bank_account.bank} • ${o.bank_account.number}</div>` : ''}</td><td class="small x-user">${o.user_name}</td><td class="right bold x-total">${vnd(o.total)}${o.status === 'CANCELLED' && html`<div class="ord-m"><span class="tag bad">Đã hủy</span></div>`}</td></tr>`)}</tbody>
       </table>
-      ${limit < data.rows.length && html`<div class="center" style="margin-top:10px"><button class="ghost" onClick=${() => setLimit(limit + PAGE)}>Tải thêm</button></div>`}
+      ${hasMore && html`<div class="center" style="margin-top:10px"><button class="ghost" disabled=${loading} onClick=${() => setLimit(limit + PAGE)}>${loading ? 'Đang tải…' : 'Tải thêm'}</button></div>`}
       </div>`}
     ${openId && html`<${OrderDetail} id=${openId} onClose=${() => { setOpenId(null); if (location.hash !== '#/orders') history.replaceState(null, '', '#/orders') }} onChanged=${reload} />`}
   </div>`

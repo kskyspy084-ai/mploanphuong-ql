@@ -223,13 +223,13 @@ export function KiotVietTransferOrders() {
       : rangeOf(range)
     if (from == null || !toDate || from > to) throw new Error('Khoảng ngày không hợp lệ')
     const search = term.trim()
-    return allRows((f, t) => {
-      let query = sb.from('kiotviet_transfer_copies').select('*')
-        .gte('created_at', from).lte('created_at', to).order('created_at', { ascending: false }).range(f, t)
-      if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
-      return query
-    })
-  }, [range, fromDate, toDate, term, refreshKey])
+    // Chỉ tải MỘT TRANG (mới nhất trước). Hóa đơn đang chờ xử lý luôn là mới nhất
+    // nên luôn nằm trong trang đầu -> luồng chọn/chuyển/đếm lỗi vẫn đủ. "Tải thêm" nâng limit.
+    let query = sb.from('kiotviet_transfer_copies').select('*')
+      .gte('created_at', from).lte('created_at', to).order('created_at', { ascending: false }).range(0, limit - 1)
+    if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
+    return await q(query)
+  }, [range, fromDate, toDate, term, refreshKey, limit])
   // Còn hóa đơn đang chờ máy tính / chờ tạo: tự tải lại mỗi 30 giây để thấy trạng thái mới (điện thoại theo dõi máy tính ở shop)
   useEffect(() => {
     if (!(data || []).some((o) => o.kiotviet_status === 'REQUESTED' || o.kiotviet_status === 'QUEUED')) return
@@ -445,7 +445,8 @@ export function KiotVietTransferOrders() {
   }
 
   const rows = data || []
-  const shown = rows.slice(0, limit)
+  const shown = rows
+  const hasMore = rows.length >= limit
   const selectable = (o) => o.status === 'COMPLETED' && ['READY', 'QUEUED', 'REQUESTED'].includes(o.kiotviet_status)
   const selectableShown = shown.filter(selectable)
   const isSel = (o) => selectedIds.includes(o.source_order_id)
@@ -536,7 +537,7 @@ export function KiotVietTransferOrders() {
     ${errorRows.length > 0 && html`<div class="alert bad small row" style="gap:8px;align-items:center"><span class="grow">⚠️ Có <b>${errorRows.length}</b> hóa đơn chuyển KiotViet bị lỗi: ${errorRows.slice(0, 5).map((o) => o.code).join(', ')}${errorRows.length > 5 ? '…' : ''}. Xem lỗi dưới từng hóa đơn, sửa xong thì chọn và bấm "Thử lại".</span>
       <button type="button" class="ghost sm" onClick=${() => setSelectedIds(errorRows.map((o) => o.source_order_id))}>Chọn các HĐ lỗi</button></div>`}
     ${loading && !data ? html`<${Loading} />` : error ? html`<div class="card bad">Không tải được hóa đơn: ${error}</div>` : html`
-      <div class="row muted small xhd-acts"><span class="xhd-sum">${num(rows.length)} bản sao hóa đơn • Tổng ${vnd(rows.reduce((sum, o) => sum + Number(o.total || 0), 0))}</span>
+      <div class="row muted small xhd-acts"><span class="xhd-sum">${num(rows.length)}${hasMore ? '+' : ''} bản sao hóa đơn • Tổng ${vnd(rows.reduce((sum, o) => sum + Number(o.total || 0), 0))}${hasMore ? ' (của phần đã tải)' : ''}</span>
         <span class="grow xhd-d"></span><button class="ghost" disabled=${!selectedIds.length || deletingSelected || queueingSelected || !can('import')} onClick=${deleteSelectedCopies}>${deletingSelected ? 'Đang xóa…' : `Xóa bản sao (${selectedIds.length})`}</button>
         ${selectedRetry > 0 && html`<button class="ghost" disabled=${!can('import')} onClick=${() => retryRows(selectedIds)}>↻ Thử lại (${selectedRetry})</button>`}
         ${selectedQueued + selectedRequested > 0 && html`<button class="ghost" disabled=${!can('import')} onClick=${unqueueSelected}>${selectedQueued ? 'Đưa về chưa chuyển' : 'Hủy yêu cầu xuất'} (${selectedQueued + selectedRequested})</button>`}
@@ -551,7 +552,7 @@ export function KiotVietTransferOrders() {
             ${canRetry(o) && can('import') && html`<button type="button" class="ghost sm" style="margin-top:4px" onClick=${(e) => { e.stopPropagation(); retryRows([o.source_order_id]) }}>↻ Thử lại</button>`}</td>
           <td class="right bold x-total">${vnd(o.total)}</td></tr>`)}</tbody>
       </table>
-      ${rows.length > shown.length && html`<div class="center" style="margin-top:10px"><button class="ghost" onClick=${() => setLimit(limit + PAGE)}>Tải thêm</button></div>`}
+      ${hasMore && html`<div class="center" style="margin-top:10px"><button class="ghost" disabled=${loading} onClick=${() => setLimit(limit + PAGE)}>${loading ? 'Đang tải…' : 'Tải thêm'}</button></div>`}
       ${!rows.length && html`<div class="muted">Chưa có bản sao hóa đơn chuyển khoản trong khoảng thời gian này.</div>`}
       </div>`}
     ${selected && html`<${TransferCopyDetail} order=${selected} onClose=${() => setSelected(null)} onTransfer=${() => { const id = selected.source_order_id; setSelected(null); queueOrders([id]) }} />`}
