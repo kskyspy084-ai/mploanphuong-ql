@@ -338,20 +338,21 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
 
 function ProductDetail({ id, cats, onClose, onEdit, onChanged }) {
   const { data, loading, reload } = useAsync(async () => {
-    const [p, batches, history, sales, deals, units] = await Promise.all([
+    const [p, batches, history, sales, deals, units, whStock] = await Promise.all([
       q(sb.from('products').select('*').eq('id', id)),
       q(sb.from('batches').select('*').eq('product_id', id).order('created_at', { ascending: false }).limit(200)),
       q(sb.from('purchase_items').select('*').eq('product_id', id).order('id', { ascending: false }).limit(50)),
       rpc('product_sales', { p_product_id: id }),
       q(sb.from('product_deals').select('*').eq('product_id', id).eq('active', true).gte('end_at', Date.now()).order('end_at')),
-      q(sb.from('product_units').select('*').eq('product_id', id).eq('active', true).order('conversion_factor'))
+      q(sb.from('product_units').select('*').eq('product_id', id).eq('active', true).order('conversion_factor')),
+      rpc('product_warehouse_stock', { p_product_id: id }).catch(() => [])
     ])
     // Gắn thông tin phiếu nhập (truy vấn riêng, không cần khóa ngoại)
     const ids = [...new Set(history.map((h) => h.receipt_id))]
     const receipts = ids.length ? await q(sb.from('purchase_receipts').select('id,code,created_at,supplier_name').in('id', ids)) : []
     const byId = Object.fromEntries(receipts.map((r) => [r.id, r]))
     history.forEach((h) => { h.purchase_receipts = byId[h.receipt_id] })
-    return { p: p[0], batches, history, sales: sales[0], deals, units }
+    return { p: p[0], batches, history, sales: sales[0], deals, units, whStock: whStock || [] }
   }, [id])
   const [dealEditing, setDealEditing] = useState(null)
   /** Khuyến mại (giảm 10%, 14 ngày) / thanh lý (giảm 30%, tiêu đề cận date, chạy tới trước HSD gần nhất, tối đa 30 ngày) */
@@ -396,6 +397,8 @@ function ProductDetail({ id, cats, onClose, onEdit, onChanged }) {
         ${can('cost') && html`<div class="card"><div class="muted small">Giá vốn BQ</div><b>${vnd(p.cost_price)}</b></div>
           <div class="card"><div class="muted small">Đã bán / Lãi</div><b>${num(data.sales.qty)}</b> <span class="ok small">${vnd(profit)}</span></div>`}
       </div>
+      ${data.whStock.length > 1 && html`<div class="card"><b>Tồn theo kho</b>
+        <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:6px">${data.whStock.map((w) => html`<span class="tag ${Number(w.qty) > 0 ? 'ok' : ''}">${w.warehouse_name}: <b>${num(w.qty)}</b></span>`)}</div></div>`}
       <div class="muted small">SKU ${p.sku} • Mã vạch ${p.barcode || '-'} • ${p.brand} • ${catPath(catTree(cats), p.category_id) || 'Chưa phân loại'} • ${p.track_expiry ? 'Quản lý HSD' : 'Không HSD'}</div>
       ${Array.isArray(p.attributes) && p.attributes.length > 0 && html`<div class="row">${p.attributes.map((a) => html`<${Tag}>${a.name}: ${a.value}<//>`)}</div>`}
       ${data.units.length > 0 && html`<div class="card col"><b>Đơn vị cùng loại</b><div class="small muted">Các mã này cùng trừ một tồn kho. Giá trị tồn chỉ tính theo sản phẩm gốc một lần.</div>

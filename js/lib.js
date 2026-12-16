@@ -38,7 +38,7 @@ export const emailOf = (login) => {
 }
 
 // ---------- Trạng thái chung ----------
-export const app = { user: null, settings: {} }
+export const app = { user: null, settings: {}, locations: null }
 export const isAdmin = () => app.user?.role === 'ADMIN'
 /** Quyền chi tiết của nhân viên đang đăng nhập (quản trị viên có mọi quyền). Máy chủ cũng kiểm tra lại. */
 export const can = (perm) => app.user?.role === 'ADMIN' || (app.user?.permissions || []).includes(perm)
@@ -200,8 +200,19 @@ export async function loadSettings() {
   // Tài khoản ngân hàng nhận chuyển khoản: [{ id, bank, number, name, active }]
   s.bank_accounts = Array.isArray(s.bank_accounts) ? s.bank_accounts : []
   app.settings = s
+  // Chi nhánh & kho (best-effort: chưa chạy SQL thì để trống, không chặn đăng nhập)
+  try {
+    const [branches, warehouses] = await Promise.all([
+      q(sb.from('branches').select('id,name,is_default,active').eq('active', true).order('is_default', { ascending: false }).order('id')),
+      q(sb.from('warehouses').select('id,name,branch_id,is_default,active').eq('active', true).order('is_default', { ascending: false }).order('id'))
+    ])
+    app.locations = { branches, warehouses }
+  } catch { app.locations = { branches: [], warehouses: [] } }
   return s
 }
+/** Chi nhánh / kho mặc định (null nếu chưa thiết lập) — dùng khi bán & nhập kho */
+export const defaultBranchId = () => { const b = app.locations?.branches || []; return (b.find((x) => x.is_default) || b[0])?.id ?? null }
+export const defaultWarehouseId = () => { const w = app.locations?.warehouses || []; return (w.find((x) => x.is_default) || w[0])?.id ?? null }
 export async function saveSetting(key, value) {
   await q(sb.from('store_settings').upsert({ key, value: typeof value === 'string' ? value : JSON.stringify(value) }))
   app.settings[key] = value

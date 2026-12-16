@@ -1,6 +1,7 @@
 import { html, useState, useEffect, useMemo, useRef, rpc, q, sb, vnd, num, dayStart, displayName, initials, toast, attempt, catTree, matchCat, CategoryChips,
   PAYMENT_METHODS, MoneyInput, Modal, Field, Loading, fmtDate, loyalty, dealApplicable, dealRemaining, dealKindLabel, DAY, app,
-  parseBirthday, formatBirthday, maskBirthday, isBirthdayToday, GENDERS, Chips, ProductImg, can, fmtDateTime, QrIcon, bankAccounts, bankLabel } from '../lib.js'
+  parseBirthday, formatBirthday, maskBirthday, isBirthdayToday, GENDERS, Chips, ProductImg, can, fmtDateTime, QrIcon, bankAccounts, bankLabel,
+  defaultBranchId, defaultWarehouseId } from '../lib.js'
 import { BillModal } from '../bill.js'
 import { KhachQrModal } from '../khach-qr.js'
 import { BankQrModal, bankBin, cleanContent } from '../vietqr.js'
@@ -481,6 +482,7 @@ export function Pos({ params = [] }) {
     const payload = {
       lines: ordered.map((l) => ({ product_id: l.p.id, quantity: l.qty, unit_id: l.unit?.id ?? null, unit_price: l.price, deal_id: l.dealId, batch_id: l.batchId })),
       customer_id: customer?.id ?? null, discount, points_used: 0, payment_method: method,
+      branch_id: defaultBranchId(), warehouse_id: defaultWarehouseId(),
       amount_paid: onDebt ? Math.min(prepaid, total) : method === 'Tiền mặt' && given > 0 ? given : 0, note: onDebt ? `Khách nợ ${debtAmount}` : (editInfo ? 'Sửa từ ' + editInfo.code : '')
     }
     const result = await attempt(() => voucherCodes.length
