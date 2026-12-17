@@ -210,9 +210,29 @@ export async function loadSettings() {
   } catch { app.locations = { branches: [], warehouses: [] } }
   return s
 }
-/** Chi nhánh / kho mặc định (null nếu chưa thiết lập) — dùng khi bán & nhập kho */
+/** Chi nhánh / kho mặc định (null nếu chưa thiết lập) */
 export const defaultBranchId = () => { const b = app.locations?.branches || []; return (b.find((x) => x.is_default) || b[0])?.id ?? null }
 export const defaultWarehouseId = () => { const w = app.locations?.warehouses || []; return (w.find((x) => x.is_default) || w[0])?.id ?? null }
+// Kho của MÁY BÁN này (mỗi máy chọn kho cửa hàng mình, nhớ trong trình duyệt). Chưa chọn thì dùng kho mặc định.
+const TILL_WH_KEY = 'bs-till-warehouse'
+export function setTillWarehouse(id) { try { if (id) localStorage.setItem(TILL_WH_KEY, String(id)); else localStorage.removeItem(TILL_WH_KEY) } catch { /* bỏ qua */ } }
+export const currentWarehouseId = () => {
+  const ws = app.locations?.warehouses || []
+  const valid = (id) => id && ws.some((w) => w.id === id)
+  const assigned = app.user?.warehouse_id || null
+  // Nhân viên: khóa theo kho admin đã gán cho tài khoản (không tự đổi được)
+  if (!isAdmin()) return valid(assigned) ? assigned : defaultWarehouseId()
+  // Admin: được tự chuyển kho (nhớ trong máy); chưa chọn thì dùng kho của tài khoản rồi tới kho mặc định
+  let id = null; try { id = Number(localStorage.getItem(TILL_WH_KEY)) || null } catch { /* bỏ qua */ }
+  if (valid(id)) return id
+  return valid(assigned) ? assigned : defaultWarehouseId()
+}
+export const currentBranchId = () => {
+  const w = (app.locations?.warehouses || []).find((x) => x.id === currentWarehouseId())
+  return w?.branch_id ?? defaultBranchId()
+}
+/** Tên kho theo id (để hiển thị) */
+export const warehouseName = (id) => (app.locations?.warehouses || []).find((w) => w.id === id)?.name || ''
 export async function saveSetting(key, value) {
   await q(sb.from('store_settings').upsert({ key, value: typeof value === 'string' ? value : JSON.stringify(value) }))
   app.settings[key] = value

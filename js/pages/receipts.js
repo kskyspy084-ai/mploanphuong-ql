@@ -1,5 +1,5 @@
 import { html, useState, useMemo, useEffect, useAsync, rpc, q, sb, vnd, num, fmtDate, fmtDateTime, toInputDate, fromInputDate, displayName, dayStart, attempt, toast,
-  Modal, Field, MoneyInput, Loading, rangeOf, RANGES, Chips, can, ProductImg, QrIcon, defaultWarehouseId } from '../lib.js'
+  Modal, Field, MoneyInput, Loading, rangeOf, RANGES, Chips, can, ProductImg, QrIcon, currentWarehouseId } from '../lib.js'
 
 const DRAFT_KEY = 'bs-receipt-draft'          // phiếu nhập "Lưu tạm" trên máy này
 import { CameraScanner, beep } from './pos.js'
@@ -285,7 +285,7 @@ function NewReceipt({ onClose, onSaved, editing = null }) {
     setBusy(true)
     if (debtNow !== 0 && !supplierId) { toast('Phiếu chưa trả đủ: chọn nhà cung cấp để ghi công nợ, hoặc nhập Tiền trả NCC bằng Cần trả NCC', true); return }
     const payload = {
-      supplier_id: supplierId ? Number(supplierId) : null, note, warehouse_id: defaultWarehouseId(),
+      supplier_id: supplierId ? Number(supplierId) : null, note, warehouse_id: currentWarehouseId(),
       discount: rDiscount, paid: Math.max(0, paid), payment_method: payMethod,
       // Không quản lý theo lô: không gửi số lô / NSX; HSD chỉ gửi cho hàng bắt buộc theo dõi HSD
       lines: lines.map((l) => ({ product_id: l.p.id, unit_id: l.unit?.id ?? null, quantity: Number(l.quantity), unit_cost: l.unit_cost || 0,

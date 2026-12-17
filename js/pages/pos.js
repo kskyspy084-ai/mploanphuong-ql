@@ -1,9 +1,10 @@
 import { html, useState, useEffect, useMemo, useRef, rpc, q, sb, vnd, num, dayStart, displayName, initials, toast, attempt, catTree, matchCat, CategoryChips,
   PAYMENT_METHODS, MoneyInput, Modal, Field, Loading, fmtDate, loyalty, dealApplicable, dealRemaining, dealKindLabel, DAY, app,
   parseBirthday, formatBirthday, maskBirthday, isBirthdayToday, GENDERS, Chips, ProductImg, can, fmtDateTime, QrIcon, bankAccounts, bankLabel,
-  defaultBranchId, defaultWarehouseId } from '../lib.js'
+  currentBranchId, currentWarehouseId, warehouseName, setTillWarehouse, isAdmin } from '../lib.js'
 import { BillModal } from '../bill.js'
 import { KhachQrModal } from '../khach-qr.js'
+import { QuickTransferRequest } from './transfer-requests.js'
 import { BankQrModal, bankBin, cleanContent } from '../vietqr.js'
 
 const CK_NOTE = 'Chuyển tiền cho e Loan'      // nội dung chuyển khoản mặc định
@@ -103,6 +104,8 @@ export function Pos({ params = [] }) {
   })
   const catalog = useCatalog()
   const products = useMemo(() => (catalog.data ? catalog.data.products.filter((p) => p.active) : null), [catalog.data])
+  const [tillWh, setTillWh] = useState(currentWarehouseId())   // kho của máy bán này (bán/nhập trừ kho này)
+  const [reqFor, setReqFor] = useState(null)   // xin chuyển nhanh: {p, wid, name, qty}
   const [productUnits, setProductUnits] = useState([])
   const cats = catalog.data?.cats || []
   const [catF, setCatF] = useState({ group: 'all', child: null })
@@ -175,15 +178,18 @@ export function Pos({ params = [] }) {
 
   const liveSign = useRef('')
   async function loadLive() {
+    const sellable = (extra) => allPages((from, to) => sb.rpc('sellable_stock', { p_today: dayStart(), ...extra }).range(from, to))
     const [rows, dl] = await Promise.all([
-      allPages((from, to) => sb.rpc('sellable_stock', { p_today: dayStart() }).range(from, to)),
+      // DB chưa cập nhật hàm 2 tham số thì dùng hàm cũ (tồn tổng, không tách kho) để màn bán hàng vẫn chạy
+      sellable({ p_warehouse_id: currentWarehouseId() }).catch(() => sellable({})),
       q(sb.from('product_deals').select('*').eq('active', true))
     ])
     const sign = JSON.stringify([rows, dl])
     if (sign === liveSign.current) return      // không đổi gì: khỏi vẽ lại cả trang
     liveSign.current = sign
     const m = {}
-    rows.forEach((r) => { m[r.product_id] = { qty: Number(r.qty), exp: r.nearest_expiry } })
+    rows.forEach((r) => { m[r.product_id] = { qty: Number(r.qty), exp: r.nearest_expiry,
+      others: Array.isArray(r.other_breakdown) ? r.other_breakdown : [] } })
     setStock(m)
     setStockLoaded(true)
     setDeals(dl)
@@ -243,10 +249,11 @@ export function Pos({ params = [] }) {
     const ids = lotIds.split(',').map(Number)
     q(sb.from('batches').select('id,product_id,lot_number,expiry_date,quantity,created_at,supplier_name')
       .in('product_id', ids).gt('quantity', 0).or(`expiry_date.is.null,expiry_date.gte.${dayStart()}`)
+      .filter('warehouse_id', currentWarehouseId() ? 'eq' : 'not.is', currentWarehouseId() || null)   // chỉ lô ở kho đang bán
       .order('expiry_date', { ascending: true, nullsFirst: false }).order('created_at').order('id'))
       .then((rows) => { const m = {}; rows.forEach((b) => { (m[b.product_id] = m[b.product_id] || []).push(b) }); setLots(m) })
       .catch(() => {})
-  }, [lotIds])
+  }, [lotIds, tillWh])
 
   // Nạp lại giỏ từ một đơn đã hủy để SỬA (tồn kho đã được hoàn khi hủy nên đủ hàng); giá giữ nguyên theo đơn cũ, lô để tự động (FEFO)
   useEffect(() => {
@@ -482,7 +489,7 @@ export function Pos({ params = [] }) {
     const payload = {
       lines: ordered.map((l) => ({ product_id: l.p.id, quantity: l.qty, unit_id: l.unit?.id ?? null, unit_price: l.price, deal_id: l.dealId, batch_id: l.batchId })),
       customer_id: customer?.id ?? null, discount, points_used: 0, payment_method: method,
-      branch_id: defaultBranchId(), warehouse_id: defaultWarehouseId(),
+      branch_id: currentBranchId(), warehouse_id: currentWarehouseId(),
       amount_paid: onDebt ? Math.min(prepaid, total) : method === 'Tiền mặt' && given > 0 ? given : 0, note: onDebt ? `Khách nợ ${debtAmount}` : (editInfo ? 'Sửa từ ' + editInfo.code : '')
     }
     const result = await attempt(() => voucherCodes.length
@@ -609,9 +616,15 @@ export function Pos({ params = [] }) {
   return html`<div class="pos" data-tab=${mtab}>
     <div class="pos-head">
       <div class="row"><h1 style="margin:0" class="grow">Bán hàng</h1>
+        ${(app.locations?.warehouses?.length > 1) && (isAdmin()
+          ? html`<select class="soft" style="max-width:180px" title="Admin: chọn kho đang bán (bán & nhập trừ/cộng vào kho này)"
+              value=${tillWh || ''} onChange=${(e) => { const id = Number(e.target.value) || null; setTillWarehouse(id); setTillWh(id); loadLive().catch(() => {}) }}>
+              ${app.locations.warehouses.map((w) => html`<option value=${w.id}>🏪 ${w.name}</option>`)}</select>`
+          : html`<span class="tag" title="Kho bạn được phân công bán">🏪 ${warehouseName(tillWh) || 'Kho mặc định'}</span>`)}
         <button class="soft" title="Hiện mã QR web khách để khách quét cài app" onClick=${() => setShowKhachQr(true)}>📱 App Khách</button>
         <button class="soft" onClick=${() => { loadDrafts(); setShowDrafts(true) }}>📋 Đơn tạm${drafts.length ? ` (${drafts.length})` : ''}</button></div>
       ${showKhachQr && html`<${KhachQrModal} onClose=${() => setShowKhachQr(false)} />`}
+      ${reqFor && html`<${QuickTransferRequest} product=${reqFor.p} fromWh=${reqFor.wid} fromName=${reqFor.name} avail=${reqFor.qty} onClose=${() => setReqFor(null)} />`}
       ${bankQr && html`<${BankQrModal} ...${bankQr} onClose=${() => setBankQr(null)} />`}
       <div class="pos-tabs" role="tablist">
         <button role="tab" class=${mtab === 'pick' ? 'on' : ''} onClick=${goToProducts}>🛍️ Chọn hàng</button>
@@ -636,6 +649,8 @@ export function Pos({ params = [] }) {
           [u.sku, u.barcode].some((v) => String(v || '').trim().toLowerCase() === scanCode))
         const scanFactor = Number(scanUnit?.conversion_factor) || 1
         const exp = stock[p.id]?.exp
+        // Tồn từng kho khác, hiện theo tên kho (để biết xin chuyển ở đâu)
+        const others = (stock[p.id]?.others || []).map((o) => ({ wid: Number(o.wid), qty: Number(o.qty), name: warehouseName(Number(o.wid)) || 'Kho #' + o.wid }))
         const d = dealFor(p)
         const rem = d ? dealRemaining(d) : null
         const pct = d ? Math.round((p.sale_price - d.deal_price) * 100 / p.sale_price) : 0
@@ -647,7 +662,8 @@ export function Pos({ params = [] }) {
           <div class="bold small pc-name" style="line-height:1.3">${displayName(p)}</div>
           ${d && !scanUnit ? html`<div class="pc-price"><span class="deal">${vnd(d.deal_price)}</span> <span class="strike">${vnd(p.sale_price)}</span></div>`
               : html`<div class="pri bold pc-price">${vnd(cardPrice)}${scanUnit ? ` / ${scanUnit.unit_name}` : ''}</div>`}
-          <div class="small muted pc-meta"><span class="pc-sku">${p.sku}${catName(p.category_id) ? ' · ' + catName(p.category_id) : ''} · </span>${a < scanFactor ? 'hết hàng' : `tồn ${scanUnit ? `${Math.floor(a / scanFactor)} ${scanUnit.unit_name}` : a}`}${exp ? ` • HSD ${fmtDate(exp)}` : ''}${rem != null ? ` • ${Math.max(0, rem - dealQtyInCart(d.id))} suất` : ''}</div>
+          <div class="small muted pc-meta"><span class="pc-sku">${p.sku}${catName(p.category_id) ? ' · ' + catName(p.category_id) : ''} · </span>${a < scanFactor ? 'hết hàng' : `tồn ${scanUnit ? `${Math.floor(a / scanFactor)} ${scanUnit.unit_name}` : a}`}${others.map((o) => html` · <span class="pc-other">${o.name} ${num(o.qty)}</span>${tillWh ? html`<button class="pc-req" title=${'Xin chuyển từ ' + o.name + ' về kho của bạn'}
+            onClick=${(e) => { e.stopPropagation(); setReqFor({ p, ...o }) }}>⇄ Xin</button>` : ''}`)}${exp ? ` • HSD ${fmtDate(exp)}` : ''}${rem != null ? ` • ${Math.max(0, rem - dealQtyInCart(d.id))} suất` : ''}</div>
           <span class="pc-add" aria-hidden="true">${nIn ? nIn : '+'}</span>
         </div>`
       })}</div>

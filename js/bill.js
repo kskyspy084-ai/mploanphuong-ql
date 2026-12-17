@@ -1,5 +1,5 @@
 // Hóa đơn: xem, in khổ 80mm (máy in nhiệt / Lưu PDF), gửi nội dung
-import { html, useState, useAsync, q, rpc, sb, can, vnd, num, fmtDateTime, app, Modal, Loading, pointMoney, toast } from './lib.js'
+import { html, useState, useAsync, q, rpc, sb, can, vnd, num, fmtDateTime, app, Modal, Loading, pointMoney, toast, isAdmin } from './lib.js'
 import { isAndroid, savedPrinter, printRows } from './printer.js'
 
 function mergeLines(items) {
@@ -114,7 +114,7 @@ export function BillModal({ orderId, justPaid, onClose }) {
     return { order: orders[0], items }
   }, [orderId])
   const [copy, setCopy] = useState('')   // '' | 'saving' | 'done'
-  const canCopy = justPaid && can('import') && data?.order?.status === 'COMPLETED' && ['Chuyển khoản', 'Tiền mặt'].includes(data.order.payment_method)
+  const canCopy = justPaid && isAdmin() && data?.order?.status === 'COMPLETED' && ['Chuyển khoản', 'Tiền mặt'].includes(data.order.payment_method)
 
   // Lưu bản sao hóa đơn vào mục Xuất HĐ (hóa đơn đã có bản sao thì máy chủ bỏ qua, không tạo trùng)
   async function saveCopy() {

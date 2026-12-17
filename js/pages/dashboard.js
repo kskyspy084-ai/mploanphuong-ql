@@ -1,6 +1,8 @@
-import { html, useAsync, rpc, q, sb, allRows, vnd, num, fmtDate, fmtDateTime, dayStart, rangeOf, app, isAdmin, can, Stat, Loading, DAY, Alert } from '../lib.js'
+import { html, useAsync, rpc, q, sb, allRows, vnd, num, fmtDate, fmtDateTime, dayStart, rangeOf, app, isAdmin, can, Stat, Loading, DAY, Alert, currentWarehouseId, warehouseName } from '../lib.js'
 
 export function Dashboard() {
+  // Nhiều kho: hết / sắp hết hàng tính theo kho đang làm việc; nhân viên chỉ thấy doanh thu kho mình (máy chủ lọc)
+  const multiWh = (app.locations?.warehouses || []).length > 1
   const { data, loading } = useAsync(async () => {
     const [t0, t1] = rangeOf('today')
     const [m0, m1] = rangeOf('month')
@@ -10,7 +12,8 @@ export function Dashboard() {
       rpc('report_summary', { p_from: m0, p_to: m1 }),
       rpc('expiring_batches', { p_until: dayStart() + warnDays * DAY }),
       // Đếm hết hàng / sắp hết hàng ngay trên máy chủ (server/toi_uu_toc_do.sql); chưa chạy SQL thì đọc hết sản phẩm như cũ
-      rpc('dashboard_stock', { p_limit: 6 }).then((r) => (Array.isArray(r) ? r[0] : r)).catch(() => null)
+      (multiWh ? rpc('dashboard_stock', { p_limit: 6, p_warehouse_id: currentWarehouseId() }).catch(() => rpc('dashboard_stock', { p_limit: 6 })) : rpc('dashboard_stock', { p_limit: 6 }))
+        .then((r) => (Array.isArray(r) ? r[0] : r)).catch(() => null)
         .then((r) => r || allRows((f, t) => sb.from('products').select('id,name,variant,stock,min_stock').eq('active', true).order('stock').order('id').range(f, t))),
       q(sb.from('orders').select('*').order('created_at', { ascending: false }).limit(6)),
       q(sb.from('reservations').select('id').in('status', ['PENDING', 'CONFIRMED'])).catch(() => []),
@@ -28,6 +31,7 @@ export function Dashboard() {
   const expired = data.expiring.filter((b) => b.expiry_date < dayStart()).length
   return html`<div class="col" style="gap:16px">
     <h1>Xin chào, ${app.user.full_name} 👋</h1>
+    ${multiWh && html`<div class="muted small" style="margin-top:-10px">🏪 ${isAdmin() ? 'Doanh thu: mọi kho • Tồn kho: ' : ''}${warehouseName(currentWarehouseId()) || 'Kho của bạn'}</div>`}
     ${data.openRes.length > 0 && html`<${Alert} cls="pri" href="#/reservations" title=${`${data.openRes.length} đơn giữ hàng cần xử lý`}
       sub="Khách giữ hàng / đặt hàng từ app. Bấm để nhận đơn hoặc xác nhận thanh toán." />`}
     ${can('deals') && data.soldOut.length > 0 && html`<${Alert} cls="bad" href="#/deals" title=${`${data.soldOut.length} ưu đãi đã bán hết suất`}

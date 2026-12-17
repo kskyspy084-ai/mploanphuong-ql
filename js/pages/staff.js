@@ -1,5 +1,5 @@
 import { html, useState, useAsync, q, sb, rpc, app, attempt, toast, Loading, Modal, Field, Tag, emailOf, fmtDateTime,
-  PERMISSIONS, PERMISSION_PRESETS, tempAuthClient } from '../lib.js'
+  PERMISSIONS, PERMISSION_PRESETS, tempAuthClient, warehouseName } from '../lib.js'
 
 const presetOf = (perms) => {
   const set = [...(perms || [])].sort().join(',')
@@ -34,7 +34,7 @@ export function Staff() {
           <td><b>${u.full_name}</b>${me ? ' (bạn)' : ''}<div class="small muted">@${u.username}</div></td>
           <td>${u.role === 'ADMIN' ? html`<${Tag} cls="pri">Quản trị viên (mọi quyền)<//>`
             : html`<${Tag}>${preset || 'Nhân viên'}<//>
-              <div class="small muted">${(u.permissions || []).length ? (u.permissions || []).map(permLabel).join(', ') : 'Chỉ bán hàng cơ bản'}</div>`}</td>
+              <div class="small muted">${(u.permissions || []).length ? (u.permissions || []).map(permLabel).join(', ') : 'Chỉ bán hàng cơ bản'}</div>`}${u.warehouse_id ? html`<div class="small muted">🏪 ${warehouseName(u.warehouse_id) || 'Kho #' + u.warehouse_id}</div>` : ''}</td>
           <td>${u.active ? html`<${Tag} cls="ok">Đang hoạt động<//>` : html`<${Tag} cls="warn">Chờ duyệt / Đã khóa<//>`}</td>
           <td class="right" style="white-space:nowrap">
             <button class="soft sm" onClick=${() => setEditing(u)}>Sửa quyền</button>
@@ -51,7 +51,8 @@ function StaffForm({ u, onClose, onSaved }) {
   const isNew = !u.id
   const me = !isNew && u.auth_id === app.user.auth_id
   const [f, setF] = useState({ full_name: u.full_name || '', username: u.username || '', password: '', role: u.role || 'STAFF',
-    active: isNew ? true : u.active, permissions: [...(u.permissions || [])] })
+    active: isNew ? true : u.active, permissions: [...(u.permissions || [])], warehouse_id: u.warehouse_id || '' })
+  const warehouses = (app.locations?.warehouses || [])
   const [busy, setBusy] = useState(false)
   const set = (k, v) => setF((o) => ({ ...o, [k]: v }))
   const togglePerm = (k) => set('permissions', f.permissions.includes(k) ? f.permissions.filter((x) => x !== k) : [...f.permissions, k])
@@ -73,7 +74,7 @@ function StaffForm({ u, onClose, onSaved }) {
         id = rows[0].id
       }
       await rpc('admin_save_staff', { p: { id, full_name: f.full_name.trim(), role: f.role, active: f.active,
-        permissions: f.role === 'ADMIN' ? [] : f.permissions } })
+        permissions: f.role === 'ADMIN' ? [] : f.permissions, warehouse_id: f.warehouse_id || null } })
       toast(isNew ? `Đã tạo tài khoản @${f.username.trim().toLowerCase()}` : 'Đã lưu')
       onSaved()
     } catch (e) { toast(e.message, true) } finally { setBusy(false) }
@@ -97,6 +98,11 @@ function StaffForm({ u, onClose, onSaved }) {
         <input type="checkbox" style="width:auto;margin-top:3px" checked=${f.permissions.includes(k)} onChange=${() => togglePerm(k)} />
         <div><b>${label}</b>${desc && html`<div class="small muted">${desc}</div>`}</div></label>`)}</div>
     </div>`}
+    ${warehouses.length > 0 && html`<${Field} label=${f.role === 'ADMIN' ? 'Kho khi đăng nhập (admin tự chuyển kho khác được)' : 'Kho làm việc (nhân viên chỉ bán & nhập ở kho này)'}>
+      <select value=${f.warehouse_id} onChange=${(e) => set('warehouse_id', e.target.value)}>
+        <option value="">— Kho mặc định của cửa hàng —</option>
+        ${warehouses.map((w) => html`<option value=${w.id}>🏪 ${w.name}</option>`)}
+      </select><//>`}
     <label class="row"><input type="checkbox" style="width:auto" checked=${f.active} disabled=${me} onChange=${(e) => set('active', e.target.checked)} />Đang hoạt động (bỏ chọn để khóa)</label>
     <div class="row"><div class="grow"></div><button class="ghost" onClick=${onClose}>Hủy</button>
       <button disabled=${busy} onClick=${save}>${busy ? 'Đang lưu...' : isNew ? 'Tạo tài khoản' : 'Lưu'}</button></div>

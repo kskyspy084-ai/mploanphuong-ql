@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useAsync, q, sb, rpc, Loading, Modal, Field, attempt, toast, num, fmtDateTime, can } from '../lib.js'
+import { html, useState, useEffect, useAsync, q, sb, rpc, Loading, Modal, Field, attempt, toast, num, fmtDateTime, can, isAdmin, currentWarehouseId } from '../lib.js'
 
 // Điều chuyển kho: chuyển tồn (theo lô, hạn gần xuất trước) từ kho này sang kho khác.
 export function StockTransfers() {
@@ -35,8 +35,10 @@ export function StockTransfers() {
 }
 
 function TransferForm({ warehouses, onClose, onDone }) {
-  const [fromWh, setFromWh] = useState(warehouses[0]?.id)
-  const [toWh, setToWh] = useState(warehouses.find((w) => w.id !== warehouses[0]?.id)?.id)
+  // nhân viên chỉ chuyển hàng ĐI từ kho của mình; admin chọn tự do
+  const lockFrom = !isAdmin()
+  const [fromWh, setFromWh] = useState(lockFrom ? currentWarehouseId() : warehouses[0]?.id)
+  const [toWh, setToWh] = useState(() => warehouses.find((w) => w.id !== (lockFrom ? currentWarehouseId() : warehouses[0]?.id))?.id)
   const [term, setTerm] = useState('')
   const [results, setResults] = useState([])
   const [lines, setLines] = useState([])
@@ -81,7 +83,7 @@ function TransferForm({ warehouses, onClose, onDone }) {
   const name = (p) => p.variant ? `${p.name} (${p.variant})` : p.name
   return html`<${Modal} title="Tạo phiếu điều chuyển kho" wide onClose=${onClose}><div class="col">
     <div class="grid g2">
-      <${Field} label="Từ kho (xuất)"><select value=${fromWh} onChange=${(e) => setFromWh(Number(e.target.value))}>
+      <${Field} label="Từ kho (xuất)"><select value=${fromWh} disabled=${lockFrom} onChange=${(e) => setFromWh(Number(e.target.value))}>
         ${warehouses.map((w) => html`<option value=${w.id}>${w.name}</option>`)}</select><//>
       <${Field} label="Đến kho (nhận)"><select value=${toWh} onChange=${(e) => setToWh(Number(e.target.value))}>
         ${warehouses.filter((w) => w.id !== fromWh).map((w) => html`<option value=${w.id}>${w.name}</option>`)}</select><//>

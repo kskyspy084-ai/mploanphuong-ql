@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useAsync, rpc, q, sb, vnd, fmtDateTime, fmtDate, rangeOf, RANGES, Chips, Loading, isAdmin, can, attempt, Modal, pointMoney, allRows, toast, bankAccounts, bankLabel } from '../lib.js'
+import { html, useState, useEffect, useAsync, rpc, q, sb, vnd, fmtDateTime, fmtDate, rangeOf, RANGES, Chips, Loading, isAdmin, can, attempt, Modal, pointMoney, allRows, toast, bankAccounts, bankLabel, app, warehouseName, currentWarehouseId } from '../lib.js'
 import { BillModal } from '../bill.js'
 import { XlsxSheet } from '../xlsx.js'
 
@@ -10,14 +10,17 @@ export function Orders({ params }) {
   const [search, setSearch] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('all')
   const [bankFilter, setBankFilter] = useState('all')            // lọc theo tài khoản nhận chuyển khoản (số tài khoản)
+  const whs = app.locations?.warehouses || []
+  const [wh, setWh] = useState('')                               // lọc theo kho đã bán ('' = mọi kho)
   const [limit, setLimit] = useState(PAGE)
   const [openId, setOpenId] = useState(params[0] ? Number(params[0]) : null)
   const [exporting, setExporting] = useState(false)
   const [selectedIds, setSelectedIds] = useState([])
+  const canCopy = isAdmin()   // tạo bản sao lưu: chỉ quản trị viên
   const [copyingSelected, setCopyingSelected] = useState(false)
   const [copyMessage, setCopyMessage] = useState('')
   useEffect(() => { const h = setTimeout(() => { setSearch(term.trim()); setLimit(PAGE) }, 350); return () => clearTimeout(h) }, [term])
-  useEffect(() => { setSelectedIds([]); setCopyMessage('') }, [range, search, paymentFilter, bankFilter])
+  useEffect(() => { setSelectedIds([]); setCopyMessage('') }, [range, search, paymentFilter, bankFilter, wh])
 
   // Chỉ tải MỘT TRANG từ máy chủ (mới nhất trước); "Tải thêm" nâng limit rồi tải lại.
   const { data: rows, loading, reload: reloadRows } = useAsync(async () => {
@@ -26,17 +29,19 @@ export function Orders({ params }) {
     if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
     if (paymentFilter !== 'all') query = query.eq('payment_method', paymentFilter)
     if (bankFilter !== 'all') query = query.eq('bank_account->>number', bankFilter)
+    if (wh) query = query.eq('warehouse_id', Number(wh))
     return await q(query)
-  }, [range, search, paymentFilter, bankFilter, limit])
+  }, [range, search, paymentFilter, bankFilter, wh, limit])
   // Tổng số đơn + doanh thu tính trên máy chủ (không phụ thuộc số dòng đã tải).
   // Nếu RPC orders_summary chưa được chạy trên máy chủ -> trả null, màn hình tự đếm trên phần đã tải.
   const { data: sum, reload: reloadSum } = useAsync(async () => {
     try {
       const [from, to] = rangeOf(range)
-      const r = await rpc('orders_summary', { p_from: from, p_to: to, p_search: search || null, p_payment: paymentFilter, p_bank: bankFilter })
+      const r = await rpc('orders_summary', { p_from: from, p_to: to, p_search: search || null, p_payment: paymentFilter, p_bank: bankFilter,
+        ...(wh ? { p_warehouse: Number(wh) } : {}) })
       return r?.[0] || { total_count: 0, completed_count: 0, completed_total: 0 }
     } catch { return null }
-  }, [range, search, paymentFilter, bankFilter])
+  }, [range, search, paymentFilter, bankFilter, wh])
   const reload = () => { reloadRows(); reloadSum() }
   const shown = rows || []
   const done = shown.filter((o) => o.status === 'COMPLETED')
@@ -66,14 +71,15 @@ export function Orders({ params }) {
         if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
         if (paymentFilter !== 'all') query = query.eq('payment_method', paymentFilter)
         if (bankFilter !== 'all') query = query.eq('bank_account->>number', bankFilter)
+        if (wh) query = query.eq('warehouse_id', Number(wh))
         return query
       })
       const sheet = new XlsxSheet('Đơn hàng')
       const head = sheet.style({ bold: true, hAlign: 'center', wrap: true, border: true })
       const cell = sheet.style({ border: true })
       const money = sheet.style({ hAlign: 'right', border: true })
-      const headers = ['Mã hóa đơn', 'Ngày giờ', 'Tên khách hàng', 'Số điện thoại', 'Nhân viên', 'Thanh toán', 'Tạm tính', 'Giảm giá', 'Điểm sử dụng', 'Tổng tiền', 'Khách đã trả', 'Trạng thái', 'Ghi chú', 'Tài khoản nhận CK']
-      headers.forEach((h, i) => { sheet.text(1, i + 1, h, head); sheet.width(i + 1, [18, 21, 28, 18, 24, 18, 16, 16, 15, 16, 16, 16, 36, 40][i]) })
+      const headers = ['Mã hóa đơn', 'Ngày giờ', 'Tên khách hàng', 'Số điện thoại', 'Nhân viên', 'Thanh toán', 'Tạm tính', 'Giảm giá', 'Điểm sử dụng', 'Tổng tiền', 'Khách đã trả', 'Trạng thái', 'Ghi chú', 'Tài khoản nhận CK', 'Kho bán']
+      headers.forEach((h, i) => { sheet.text(1, i + 1, h, head); sheet.width(i + 1, [18, 21, 28, 18, 24, 18, 16, 16, 15, 16, 16, 16, 36, 40, 20][i]) })
       rows.forEach((o, i) => {
         const r = i + 2
         ;[o.code, fmtDateTime(o.created_at), o.customer_name, o.customer_phone, o.user_name, o.payment_method].forEach((v, c) => sheet.text(r, c + 1, String(v ?? ''), cell))
@@ -81,6 +87,7 @@ export function Orders({ params }) {
         sheet.text(r, 12, o.status === 'CANCELLED' ? 'Đã hủy' : 'Hoàn thành', cell)
         sheet.text(r, 13, o.note || '', cell)
         sheet.text(r, 14, bankLabel(o.bank_account, true), cell)
+        sheet.text(r, 15, o.warehouse_id ? warehouseName(o.warehouse_id) : '', cell)
       })
       sheet.freeze = 1
       const blob = await sheet.toBlob()
@@ -105,18 +112,21 @@ export function Orders({ params }) {
       </select>
       ${bankAccounts().length > 0 && html`<select class="ord-pay" value=${bankFilter} onChange=${(e) => { setBankFilter(e.target.value); setLimit(PAGE) }} aria-label="Lọc theo tài khoản nhận chuyển khoản">
         <option value="all">Mọi tài khoản</option>${bankAccounts().map((b) => html`<option value=${b.number}>${b.bank} • ${b.number}</option>`)}</select>`}
+      ${whs.length > 1 && !isAdmin() && html`<span class="tag" title="Bạn chỉ xem được đơn bán ở kho được phân công">🏪 ${warehouseName(currentWarehouseId()) || 'Kho của bạn'}</span>`}
+      ${whs.length > 1 && isAdmin() && html`<select class="ord-pay" value=${wh} onChange=${(e) => { setWh(e.target.value); setLimit(PAGE) }} aria-label="Lọc theo kho bán">
+        <option value="">🏢 Mọi kho</option>${whs.map((w) => html`<option value=${String(w.id)}>🏪 ${w.name}</option>`)}</select>`}
       <button class="ghost ord-export" aria-label="Xuất Excel" disabled=${exporting} onClick=${exportOrders}>${exporting ? html`<span class="ord-d">Đang xuất…</span><span class="ord-m">…</span>` : html`⬇️ <span class="ord-d">Xuất Excel</span><span class="ord-m">Excel</span>`}</button></div>
     ${loading && !rows ? html`<${Loading} />` : html`
-      <div class="row muted small ord-sum"><span>${sumView.total_count}${!sum && hasMore ? '+' : ''} đơn<span class="ord-d">${paymentFilter !== 'all' ? ' • ' + paymentFilter : ''}${bankFilter !== 'all' ? ' • TK ' + bankFilter : ''}</span><span class=${sumView.completed_count === sumView.total_count ? 'ord-d' : ''}> • ${sumView.completed_count} hoàn thành</span> • <span class="ord-d">Doanh thu </span><b class="pri">${vnd(sumView.completed_total)}</b></span>
-        <span class="grow"></span><button disabled=${!selectedIds.length || copyingSelected} onClick=${copySelectedOrders}>${copyingSelected ? 'Đang tạo bản sao…' : `Tạo bản sao lưu (${selectedIds.length})`}</button></div>
+      <div class="row muted small ord-sum"><span>${sumView.total_count}${!sum && hasMore ? '+' : ''} đơn<span class="ord-d">${paymentFilter !== 'all' ? ' • ' + paymentFilter : ''}${bankFilter !== 'all' ? ' • TK ' + bankFilter : ''}</span>${wh ? ' • ' + warehouseName(Number(wh)) : ''}<span class=${sumView.completed_count === sumView.total_count ? 'ord-d' : ''}> • ${sumView.completed_count} hoàn thành</span> • <span class="ord-d">Doanh thu </span><b class="pri">${vnd(sumView.completed_total)}</b></span>
+        ${canCopy && html`<span class="grow"></span><button disabled=${!selectedIds.length || copyingSelected} onClick=${copySelectedOrders}>${copyingSelected ? 'Đang tạo bản sao…' : `Tạo bản sao lưu (${selectedIds.length})`}</button>`}</div>
       ${copyMessage && html`<div class="alert pri small">${copyMessage}</div>`}
-      <div class="card table-wrap xhd-list ord-list"><table>
-        <thead><tr><th><input type="checkbox" aria-label="Chọn hóa đơn đang hiển thị" checked=${selectableShown.length > 0 && selectableShown.every((o) => selectedIds.includes(o.id))} onClick=${(e) => e.stopPropagation()} onChange=${(e) => setSelectedIds((ids) => e.target.checked ? [...new Set([...ids, ...selectableShown.map((o) => o.id)])] : ids.filter((id) => !selectableShown.some((o) => o.id === id)))} /></th><th><span class="ord-d">Mã đơn</span><span class="ord-m">Chọn tất cả</span></th><th>Thời gian</th><th>Khách hàng</th><th>Thanh toán</th><th>NV</th><th class="right">Tổng</th></tr></thead>
+      <div class=${'card table-wrap xhd-list ord-list' + (canCopy ? '' : ' no-ck')}><table>
+        <thead><tr>${canCopy && html`<th><input type="checkbox" aria-label="Chọn hóa đơn đang hiển thị" checked=${selectableShown.length > 0 && selectableShown.every((o) => selectedIds.includes(o.id))} onClick=${(e) => e.stopPropagation()} onChange=${(e) => setSelectedIds((ids) => e.target.checked ? [...new Set([...ids, ...selectableShown.map((o) => o.id)])] : ids.filter((id) => !selectableShown.some((o) => o.id === id)))} /></th>`}<th><span class="ord-d">Mã đơn</span>${canCopy && html`<span class="ord-m">Chọn tất cả</span>`}</th><th>Thời gian</th><th>Khách hàng</th><th>Thanh toán</th><th>NV</th><th class="right">Tổng</th></tr></thead>
         <tbody>${shown.map((o) => html`<tr class="click" onClick=${() => setOpenId(o.id)}>
-          <td class="x-ck"><input type="checkbox" aria-label=${'Chọn hóa đơn ' + o.code} disabled=${o.status !== 'COMPLETED' || !['Chuyển khoản', 'Tiền mặt'].includes(o.payment_method)} checked=${selectedIds.includes(o.id)} onClick=${(e) => e.stopPropagation()} onChange=${(e) => setSelectedIds((ids) => e.target.checked ? [...new Set([...ids, o.id])] : ids.filter((id) => id !== o.id))} /></td>
+          ${canCopy && html`<td class="x-ck"><input type="checkbox" aria-label=${'Chọn hóa đơn ' + o.code} disabled=${o.status !== 'COMPLETED' || !['Chuyển khoản', 'Tiền mặt'].includes(o.payment_method)} checked=${selectedIds.includes(o.id)} onClick=${(e) => e.stopPropagation()} onChange=${(e) => setSelectedIds((ids) => e.target.checked ? [...new Set([...ids, o.id])] : ids.filter((id) => id !== o.id))} /></td>`}
           <td class="x-code"><b>${o.code}</b> ${o.status === 'CANCELLED' && html`<span class="tag bad ord-d">Đã hủy</span>`}<span class="ord-m muted">${fmtDateTime(o.created_at).slice(0, 5)}${fmtDateTime(o.created_at).slice(10)}</span></td>
           <td class="nowrap x-time">${fmtDateTime(o.created_at)}</td><td class="x-cus">${o.customer_name}<div class="muted small">${o.customer_phone}</div></td>
-          <td class="x-pay">${o.payment_method}${o.bank_account ? html`<div class="muted small">${o.bank_account.bank} • ${o.bank_account.number}</div>` : ''}</td><td class="small x-user">${o.user_name}</td><td class="right bold x-total">${vnd(o.total)}${o.status === 'CANCELLED' && html`<div class="ord-m"><span class="tag bad">Đã hủy</span></div>`}</td></tr>`)}</tbody>
+          <td class="x-pay">${o.payment_method}${o.bank_account ? html`<div class="muted small">${o.bank_account.bank} • ${o.bank_account.number}</div>` : ''}</td><td class="small x-user">${o.user_name}${whs.length > 1 && isAdmin() && !wh && o.warehouse_id ? html`<div class="muted">🏪 ${warehouseName(o.warehouse_id)}</div>` : ''}</td><td class="right bold x-total">${vnd(o.total)}${o.status === 'CANCELLED' && html`<div class="ord-m"><span class="tag bad">Đã hủy</span></div>`}</td></tr>`)}</tbody>
       </table>
       ${hasMore && html`<div class="center" style="margin-top:10px"><button class="ghost" disabled=${loading} onClick=${() => setLimit(limit + PAGE)}>${loading ? 'Đang tải…' : 'Tải thêm'}</button></div>`}
       </div>`}

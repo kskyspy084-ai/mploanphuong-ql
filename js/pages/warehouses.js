@@ -1,4 +1,4 @@
-import { html, useState, useAsync, q, sb, rpc, Loading, Modal, Field, attempt, toast, isAdmin, vnd, num } from '../lib.js'
+import { html, useState, useAsync, q, sb, rpc, Loading, Modal, Field, attempt, toast, isAdmin, can, vnd, num } from '../lib.js'
 
 // Quản lý Chi nhánh (cửa hàng) và Kho hàng. Dữ liệu cũ nằm ở "Kho chính" / "Chi nhánh chính".
 export function Warehouses() {
@@ -45,7 +45,7 @@ export function Warehouses() {
     return html`<div class=${'wh-item card' + (w.active ? '' : ' muted')} style="padding:10px">
       <div class="row"><b>${w.name}</b>${w.is_default ? html`<span class="tag ok sm">Mặc định</span>` : ''}${!w.active ? html`<span class="tag sm">Đã ẩn</span>` : ''}<span class="grow"></span>
         <span class="muted small">${w.code || ''}</span></div>
-      <div class="muted small">Tồn: <b>${num(v.qty || 0)}</b> sp • Giá trị <b class="pri">${vnd(v.value || 0)}</b></div>
+      <div class="muted small">Tồn: <b>${num(v.qty || 0)}</b> sp${can('cost') ? html` • Giá trị <b class="pri">${vnd(v.value || 0)}</b>` : ''}</div>
       ${isAdmin() && html`<div class="row" style="margin-top:6px">
         <button class="ghost sm" onClick=${() => setEditWh(w)}>Sửa</button>
         ${!w.is_default && html`<button class="ghost sm" onClick=${() => setDefaultWh(w)}>Đặt mặc định</button>`}

@@ -1,6 +1,6 @@
 import { html, useState, useMemo, useAsync, useEffect, useRef, rpc, q, sb, vnd, num, fmtDate, fmtDateTime, dayStart, displayName, initials, isAdmin, can, attempt, toast,
   Modal, Field, MoneyInput, Loading, UNITS, app, DAY, Tag, dealKindLabel, dealRemaining, ProductImg, uploadProductImage,
-  catTree, catPath, matchCat, CategoryChips, CategorySelect, allRows, QrIcon } from '../lib.js'
+  catTree, catPath, matchCat, CategoryChips, CategorySelect, allRows, QrIcon, warehouseName, currentWarehouseId } from '../lib.js'
 import { DealForm } from './deals.js'
 import { XlsxSheet } from '../xlsx.js'
 import { useProductSearch } from '../product-search.js'
@@ -77,6 +77,7 @@ async function warnIfCodeUsed(code, productId) {
   } catch { /* mất mạng: bỏ qua kiểm tra */ }
 }
 
+const whCount = () => (app.locations?.warehouses || []).length
 const ROWS = 60      // vẽ dần từng đợt khi cuộn tới cuối, vẽ cả nghìn dòng một lúc làm điện thoại đứng hình
 function MoreOnScroll({ onMore }) {
   const ref = useRef()
@@ -113,8 +114,24 @@ export function Products() {
     for (const u of data?.units || []) if (!u.is_base && Number(u.conversion_factor) > 1) { const id = Number(u.product_id); m.has(id) ? m.get(id).push(u) : m.set(id, [u]) }
     return m
   }, [data])
+  // Xem theo kho: '' = tất cả kho (tồn tổng); chọn 1 kho thì cột Tồn là tồn của kho đó
+  const whs = app.locations?.warehouses || []
+  const [wh, setWh] = useState(() => (!isAdmin() && whs.length > 1 && currentWarehouseId() ? String(currentWarehouseId()) : ''))
+  const [hideZero, setHideZero] = useState(false)
+  const whStock = useAsync(() => whs.length > 1
+    ? allRows((from, to) => sb.from('batches').select('product_id,warehouse_id,quantity').gt('quantity', 0).order('id').range(from, to))
+      .then((rows) => {
+        const m = new Map()                              // product_id -> { warehouse_id: tồn }
+        for (const r of rows) { const id = Number(r.product_id); const o = m.get(id) || {}; o[r.warehouse_id] = (o[r.warehouse_id] || 0) + Number(r.quantity); m.set(id, o) }
+        return m
+      }).catch(() => null)
+    : Promise.resolve(null), [data])
+  const stockOf = (p) => (wh && whStock.data ? (whStock.data.get(Number(p.id))?.[wh] || 0) : Number(p.stock || 0))
+  const whBreak = (p) => (!wh && whStock.data ? Object.entries(whStock.data.get(Number(p.id)) || {}).filter(([, n]) => n > 0)
+    .map(([w, n]) => `${warehouseName(Number(w)) || 'Kho #' + w} ${num(n)}`).join(' · ') : '')
+  const shown = wh && hideZero ? list.filter((p) => stockOf(p) > 0) : list
   const [limit, setLimit] = useState(ROWS)
-  useEffect(() => setLimit(ROWS), [term, cat])
+  useEffect(() => setLimit(ROWS), [term, cat, wh, hideZero])
 
   // Quét mã vạch (camera hoặc máy quét cầm tay + Enter): trùng đúng SKU / mã vạch của sản phẩm hay đơn vị -> mở luôn sản phẩm đó
   function openByCode(raw) {
@@ -136,7 +153,7 @@ export function Products() {
       const sheet = new XlsxSheet('Danh mục sản phẩm')
       const headers = ['Mã SKU', 'Tên sản phẩm', 'Phân loại / Dung tích', 'Thương hiệu', 'Xuất xứ', 'Danh mục', 'Đơn vị tồn gốc', 'Mã vạch', 'Đơn vị cùng loại (quy đổi; SKU; mã vạch; giá)', 'Thuộc tính', 'Giá bán']
       if (can('cost')) headers.push('Giá vốn')
-      headers.push('Tồn kho', 'Tồn tối thiểu', 'Theo dõi HSD', 'Trạng thái', 'Mô tả', 'Ảnh')
+      headers.push(wh ? `Tồn kho (${warehouseName(Number(wh))})` : 'Tồn kho', 'Tồn tối thiểu', 'Theo dõi HSD', 'Trạng thái', 'Mô tả', 'Ảnh')
       const head = sheet.style({ bold: true, hAlign: 'center', wrap: true, border: true })
       const text = sheet.style({ border: true, wrap: true })
       const number = sheet.style({ hAlign: 'right', border: true })
@@ -145,7 +162,7 @@ export function Products() {
       if (can('cost')) widths.push(16)
       widths.push(14, 16, 14, 16, 40, 42)
       headers.forEach((name, i) => { sheet.text(1, i + 1, name, head); sheet.width(i + 1, widths[i] || 18) })
-      list.forEach((p, idx) => {
+      shown.forEach((p, idx) => {
         const row = idx + 2
         const units = data.units.filter((u) => Number(u.product_id) === Number(p.id))
         const unitText = units.map((u) => `${u.unit_name} ×${u.conversion_factor} ${p.unit || ''}; ${u.sku}; ${u.barcode}; ${u.sale_price}`).join(' | ')
@@ -155,7 +172,7 @@ export function Products() {
         let col = 11
         sheet.number(row, col++, Number(p.sale_price || 0), number)
         if (can('cost')) sheet.number(row, col++, Number(p.cost_price || 0), number)
-        sheet.number(row, col++, Number(p.stock || 0), number)
+        sheet.number(row, col++, stockOf(p), number)
         sheet.number(row, col++, Number(p.min_stock || 0), number)
         sheet.text(row, col++, p.track_expiry ? 'Có' : 'Không', text)
         sheet.text(row, col++, p.active ? 'Đang kinh doanh' : 'Ngừng bán', text)
@@ -169,13 +186,13 @@ export function Products() {
       link.download = `Danh_muc_san_pham_${new Date().toISOString().slice(0, 10)}.xlsx`
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 5000)
-      toast(`Đã xuất ${num(list.length)} sản phẩm ra Excel`)
+      toast(`Đã xuất ${num(shown.length)} sản phẩm ra Excel`)
     } catch (e) { toast(e.message || 'Không thể xuất Excel', true) }
     finally { setExporting(false) }
   }
 
   if (!data) return error ? html`<div class="card bad">Không tải được sản phẩm: ${error}. <button class="ghost sm" onClick=${reload}>Thử lại</button></div>` : html`<${Loading} />`
-  const rows = related.length ? [...list, null, ...related] : list
+  const rows = related.length ? [...shown, null, ...related] : shown
   return html`<div class="col">
     <div class="row"><h1 class="grow" style="margin:0">Sản phẩm (${data.products.length})</h1>
       <button class="ghost" disabled=${exporting} onClick=${exportProducts}>${exporting ? 'Đang xuất…' : '⬇️ Xuất Excel'}</button>
@@ -184,16 +201,23 @@ export function Products() {
     <${ScanInput} title="Quét mã vạch để tìm sản phẩm" caps=${false} placeholder="Tìm tên, nhu cầu (trị mụn, kcn…), SKU, mã vạch — hoặc bấm nút quét"
       value=${term} onChange=${setTerm} onScanned=${openByCode} />
     <${CategoryChips} cats=${data.cats} items=${data.products} value=${cat} onChange=${setCat} />
-    <div class="muted small">${num(list.length)} sản phẩm${cat.group !== 'all' ? ' trong ' + (cat.child ? catPath(catTree(data.cats), cat.child) : (catTree(data.cats).byId[cat.group]?.name || 'Sản phẩm khác')) : ''}</div>
+    ${whs.length > 1 && html`<div class="row" style="flex-wrap:wrap;gap:8px">
+      <select value=${wh} style="max-width:240px" onChange=${(e) => setWh(e.target.value)}>
+        <option value="">🏢 Tất cả kho (tồn tổng)</option>
+        ${whs.map((w) => html`<option value=${String(w.id)}>🏪 ${w.name}</option>`)}</select>
+      ${wh && html`<label class="row small" style="cursor:pointer"><input type="checkbox" style="width:auto" checked=${hideZero} onChange=${(e) => setHideZero(e.target.checked)} />Ẩn hàng đã hết ở kho này</label>`}
+      ${whStock.loading && html`<span class="muted small">Đang tải tồn theo kho…</span>`}</div>`}
+    <div class="muted small">${num(shown.length)} sản phẩm${cat.group !== 'all' ? ' trong ' + (cat.child ? catPath(catTree(data.cats), cat.child) : (catTree(data.cats).byId[cat.group]?.name || 'Sản phẩm khác')) : ''}</div>
     <div class="card table-wrap"><table>
-      <thead><tr><th>Sản phẩm</th><th>SKU / Mã vạch</th><th class="right">Giá bán</th>${can('cost') && html`<th class="right">Giá vốn</th>`}<th class="right">Tồn</th></tr></thead>
+      <thead><tr><th>Sản phẩm</th><th>SKU / Mã vạch</th><th class="right">Giá bán</th>${can('cost') && html`<th class="right">Giá vốn</th>`}<th class="right">Tồn${wh ? html`<div class="muted small" style="font-weight:400">${warehouseName(Number(wh))}</div>` : ''}</th></tr></thead>
       <tbody>${rows.slice(0, limit).map((p) => !p ? html`<tr key="rel"><td colspan="5" class="rel-head"><b>Sản phẩm liên quan</b></td></tr>` : html`<tr class="click" onClick=${() => setOpenId(p.id)}>
         <td><div class="row" style="flex-wrap:nowrap"><${ProductImg} p=${p} size=${40} />
           <div><b>${displayName(p)}</b><div class="muted small">${p.brand}${p.active ? '' : ' • Ngừng bán'}</div>
             <span class="catpath">${catPath(tree, p.category_id)}</span></div></div></td>
         <td class="small">${p.sku}<div class="muted">${p.barcode}</div></td><td class="right">${vnd(p.sale_price)}</td>
         ${can('cost') && html`<td class="right small">${vnd(p.cost_price)}</td>`}
-        <td class=${'right bold ' + (p.stock <= p.min_stock ? 'warn' : '')}>${p.stock}<div class="muted small" style="font-weight:400">${(packs.get(Number(p.id)) || []).map((u) => `≈ ${num(p.stock / u.conversion_factor)} ${u.unit_name}`).join(' · ')}</div></td></tr>`)}</tbody></table>
+        <td class=${'right bold ' + (stockOf(p) <= p.min_stock ? 'warn' : '')}>${stockOf(p)}<div class="muted small" style="font-weight:400">${(packs.get(Number(p.id)) || []).map((u) => `≈ ${num(stockOf(p) / u.conversion_factor)} ${u.unit_name}`).join(' · ')}</div>
+          ${whBreak(p) && html`<div class="small" style="font-weight:400;color:#1e88e5;white-space:nowrap">${whBreak(p)}</div>`}</td></tr>`)}</tbody></table>
       ${rows.length > limit && html`<${MoreOnScroll} key=${limit} onMore=${() => setLimit((n) => n + ROWS)} />`}</div>
     ${editing && !fresh && html`<${Modal} title="Đang tải dữ liệu mới nhất…" onClose=${() => setEditing(null)}><${Loading} /><//>`}
     ${editing && fresh && html`<${ProductForm} initial=${editing} cats=${data.cats} existingUnits=${data.units.filter((u) => Number(u.product_id) === Number(editing.id))} onClose=${() => setEditing(null)} onSaved=${() => { setEditing(null); reload() }} />`}
@@ -254,7 +278,7 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
       else productId = (await q(sb.from('products').insert(row).select()))[0].id
       await rpc('save_product_units', { p_product_id: productId, p_units: units.map((u) => ({ id: u.id || null, unit_name: u.unit_name.trim(), sku: u.sku.trim(), barcode: u.barcode.trim(),
         conversion_factor: Number(u.conversion_factor), sale_price: Number(u.sale_price) || 0, cost_price: Number(u.cost_price) || 0, is_base: !!u.is_base, active: u.active !== false, source_code: u.source_code || `MANUAL:${row.sku}` })) })
-      if (!noOpeningStock && !p.track_expiry && openingStock > 0 && !p.id) await rpc('adjust_stock', { p_product_id: productId, p_actual: openingStock })
+      if (!noOpeningStock && !p.track_expiry && openingStock > 0 && !p.id) await rpc('adjust_stock', { p_product_id: productId, p_actual: openingStock, ...(whCount() > 1 && currentWarehouseId() ? { p_warehouse_id: currentWarehouseId() } : {}) })
       return { id: productId }
     }, 'Đã lưu sản phẩm')
     if (ok) onSaved(ok)
@@ -377,9 +401,12 @@ function ProductDetail({ id, cats, onClose, onEdit, onChanged }) {
     if (ok !== undefined) { reload(); onChanged() }
   }
   async function adjustStock() {
-    const v = prompt(`Tồn kho thực tế (hiện ${data.p.stock}):`, data.p.stock)
+    const whId = currentWarehouseId()
+    const multi = whCount() > 1 && whId
+    const cur = multi ? Number(data.whStock.find((w) => Number(w.warehouse_id) === whId)?.qty || 0) : data.p.stock
+    const v = prompt(`Tồn kho thực tế${multi ? ' ở ' + warehouseName(whId) : ''} (hiện ${cur}):`, cur)
     if (v === null) return
-    const ok = await attempt(() => rpc('adjust_stock', { p_product_id: id, p_actual: Number(v) }), 'Đã cập nhật tồn kho')
+    const ok = await attempt(() => rpc('adjust_stock', { p_product_id: id, p_actual: Number(v), ...(multi ? { p_warehouse_id: whId } : {}) }), 'Đã cập nhật tồn kho')
     if (ok !== undefined) { reload(); onChanged() }
   }
 
@@ -417,13 +444,13 @@ function ProductDetail({ id, cats, onClose, onEdit, onChanged }) {
       </div>`}
       ${dealEditing && html`<${DealForm} d=${dealEditing} products=${[data.p]} lockProduct=${true} onClose=${() => setDealEditing(null)} onSaved=${() => { setDealEditing(null); reload() }} />`}
       <h3>Lô hàng</h3>
-      <div class="table-wrap"><table><thead><tr><th>Lô</th><th>HSD</th><th>NCC / Phiếu</th><th class="right">Còn / Nhập</th>${can('cost') && html`<th class="right">Giá nhập</th>`}${can('stock') && html`<th></th>`}</tr></thead>
+      <div class="table-wrap"><table><thead><tr><th>Lô</th><th>HSD</th><th>NCC / Phiếu</th>${whCount() > 1 && html`<th>Kho</th>`}<th class="right">Còn / Nhập</th>${can('cost') && html`<th class="right">Giá nhập</th>`}${can('stock') && html`<th></th>`}</tr></thead>
         <tbody>${data.batches.map((b) => html`<tr style=${b.quantity === 0 ? 'opacity:.5' : ''}>
           <td>${b.lot_number || '-'}</td>
           <td>${b.expiry_date ? html`<span class=${b.expiry_date < today ? 'bad' : b.expiry_date < today + (app.settings.expiry_warning_days || 90) * DAY ? 'warn' : ''}>${fmtDate(b.expiry_date)}</span>` : '-'}</td>
           <td class="small">${b.supplier_name || '-'}<div class="muted">${b.receipt_code} ${fmtDate(b.created_at)}</div></td>
-          <td class="right"><b>${b.quantity}</b> / ${b.initial_quantity}</td>
-          ${can('cost') && html`<td class="right small">${vnd(b.cost_price)}</td>`}${can('stock') && html`<td><button class="ghost sm" onClick=${() => adjustBatch(b)}>Điều chỉnh</button></td>`}</tr>`)}</tbody></table></div>
+          ${whCount() > 1 && html`<td class="small">${warehouseName(b.warehouse_id) || '-'}</td>`}<td class="right"><b>${b.quantity}</b> / ${b.initial_quantity}</td>
+          ${can('cost') && html`<td class="right small">${vnd(b.cost_price)}</td>`}${can('stock') && html`<td>${isAdmin() || whCount() < 2 || Number(b.warehouse_id) === currentWarehouseId() ? html`<button class="ghost sm" onClick=${() => adjustBatch(b)}>Điều chỉnh</button>` : ''}</td>`}</tr>`)}</tbody></table></div>
       <h3>Lịch sử nhập</h3>
       <div class="table-wrap"><table><thead><tr><th>Phiếu</th><th>Ngày</th><th>NCC</th><th class="right">SL</th>${can('cost') && html`<th class="right">Giá nhập</th>`}</tr></thead>
         <tbody>${data.history.map((h) => html`<tr><td>${h.purchase_receipts?.code}</td><td>${fmtDate(h.purchase_receipts?.created_at)}</td>

@@ -136,7 +136,13 @@ tr.kv-done .tag.ok { background: var(--ok); color: #fff; }
 .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .pcard { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
 .pcard:hover { border-color: var(--pri); }
-.pcard.off { opacity: .45; cursor: not-allowed; }
+.pcard.off { cursor: not-allowed; }
+/* Hết hàng: làm mờ cả thẻ trừ dòng tồn (để vẫn thấy & bấm được nút Xin chuyển kho) */
+.pcard.off > :not(.pc-meta), .pcard.off .pc-meta > :not(.pc-other):not(.pc-req) { opacity: .45; }
+.pc-other { color: #1e88e5; font-weight: 600; }
+.pc-req { display: inline-block; margin-left: 5px; padding: 0 8px; min-height: 0; height: auto; line-height: 18px; border-radius: 999px;
+  border: 1px solid #1e88e5; background: #fff; color: #1e88e5; font-size: 11.5px; font-weight: 700; cursor: pointer; vertical-align: middle; }
+.pc-req:hover { background: #1e88e5; color: #fff; }
 .thumb { aspect-ratio: 1.6; border-radius: 9px; background: linear-gradient(135deg, #fde8ef, #f3d9fa); display: grid; place-items: center; font-weight: 800; color: var(--pri-text); font-size: 20px; }
 .cart { position: sticky; top: 16px; }
 .cline { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -711,6 +717,7 @@ td.rel-head { padding: 14px 8px 8px; background: var(--pri-soft); }
   .ord-list .x-total .tag { padding: 1px 8px; font-size: 11.5px; }
   .ord-list .x-cus { grid-area: 2 / 2; }
   .ord-list .x-pay { grid-area: 2 / 3; }
+  .ord-list.no-ck tbody tr { grid-template-columns: 0 minmax(0, max-content) max-content minmax(0, 1fr) auto; }
 }
 
 /* Tên cửa hàng dài trên thanh đầu trang điện thoại: cho xuống 2 dòng thay vì bị cắt */

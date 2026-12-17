@@ -25,7 +25,7 @@ function lazy(file, name) {
 const preloadPages = () => ['pos', 'orders', 'products', 'customers'].forEach((f) => ROUTES.find((r) => r[0] === f)?.[4].preload?.().catch(() => {}))
 
 // Tăng số phiên bản mỗi lần cập nhật web quản lý.
-const APP_VERSION = '1.0.87'
+const APP_VERSION = '1.0.99'
 
 const ROUTES = [
   ['dashboard', 'Tổng quan', '🏠', false, Dashboard],
@@ -39,6 +39,7 @@ const ROUTES = [
   ['receipts', 'Nhập kho', '📦', 'receipts', lazy('receipts', 'Receipts')],
   ['warehouses', 'Chi nhánh & Kho', '🏢', 'stock', lazy('warehouses', 'Warehouses')],
   ['stock-transfers', 'Điều chuyển kho', '🔀', 'stock', lazy('stock-transfers', 'StockTransfers')],
+  ['transfer-requests', 'Yêu cầu chuyển kho', '🙋', false, lazy('transfer-requests', 'TransferRequests')],
   ['customers', 'Khách hàng', '👥', false, lazy('customers', 'Customers')],
   ['care', 'Chăm sóc khách', '💝', false, lazy('care', 'Care')],
   ['reviews', 'Đánh giá sản phẩm', '⭐', false, lazy('reviews', 'Reviews')],
@@ -78,6 +79,10 @@ const store = {
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch { /* bỏ qua */ } }
 }
 const rememberOn = () => store.get('bs-ql-remember') !== '0'
+// Các tên đăng nhập đã dùng trên máy này (chỉ lưu tên, KHÔNG lưu mật khẩu)
+const savedUsers = () => { try { const a = JSON.parse(store.get('bs-ql-usernames') || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string' && x) : [] } catch { return [] } }
+const setSavedUsers = (a) => store.set('bs-ql-usernames', JSON.stringify(a.slice(0, 8)))
+const rememberUser = (u) => { const n = u.trim().toLowerCase(); if (n) setSavedUsers([n, ...savedUsers().filter((x) => x !== n)]) }
 const markThisVisit = () => { try { sessionStorage.setItem('bs-ql-visit', '1') } catch { /* bỏ qua */ } }
 const isSameVisit = () => { try { return sessionStorage.getItem('bs-ql-visit') === '1' } catch { return false } }
 
@@ -85,6 +90,7 @@ function Auth({ onDone }) {
   const [mode, setMode] = useState('login')
   const [username, setUsername] = useState(() => store.get('bs-ql-username') || '')
   const [remember, setRemember] = useState(rememberOn)
+  const [users, setUsers] = useState(() => { const a = savedUsers(); const last = (store.get('bs-ql-username') || '').toLowerCase(); return last && !a.includes(last) ? [last, ...a] : a })
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -98,6 +104,7 @@ function Auth({ onDone }) {
         await q(sb.auth.signInWithPassword({ email: emailOf(username), password }))
         store.set('bs-ql-remember', remember ? '1' : '0')
         store.set('bs-ql-username', username.trim())
+        rememberUser(username)
         markThisVisit()
       } else {
         if (username.trim().length < 3) throw new Error('Tên đăng nhập cần tối thiểu 3 ký tự')
@@ -122,6 +129,11 @@ function Auth({ onDone }) {
       <div class="muted small">Quản lý bán hàng mỹ phẩm</div></div>
     ${mode === 'register' && html`<label class="f">Họ tên<input value=${fullName} onInput=${(e) => setFullName(e.target.value)} /></label>`}
     <label class="f">Tên đăng nhập<input name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value=${username} onInput=${(e) => setUsername(e.target.value)} /></label>
+    ${mode === 'login' && users.length > 0 && html`<div class="chips" style="margin-top:-4px">
+      ${users.map((u) => html`<span key=${u} class=${'chip' + (u === username.trim().toLowerCase() ? ' on' : '')} style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"
+        onClick=${() => { setUsername(u); setPassword(''); setMsg(null); setTimeout(() => document.querySelector('.auth input[name=password]')?.focus(), 0) }}>👤 ${u}
+        <b title="Bỏ khỏi danh sách" style="opacity:.55;padding:0 2px" onClick=${(e) => { e.stopPropagation(); const a = users.filter((x) => x !== u); setUsers(a); setSavedUsers(a); if ((store.get('bs-ql-username') || '').toLowerCase() === u) store.set('bs-ql-username', '') }}>×</b></span>`)}
+    </div>`}
     <label class="f">Mật khẩu<input name="password" type="password" autocomplete=${mode === 'login' ? 'current-password' : 'new-password'} value=${password} onInput=${(e) => setPassword(e.target.value)} /></label>
     ${mode === 'login' && html`<label class="row small" style="gap:8px;align-items:center;cursor:pointer">
       <input type="checkbox" style="width:18px;height:18px" checked=${remember} onChange=${(e) => setRemember(e.target.checked)} />
