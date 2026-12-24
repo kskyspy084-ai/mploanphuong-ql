@@ -82,15 +82,100 @@ export const initials = (s) => (s || '?').split(/\s+/).filter(Boolean).slice(0, 
 export function rangeOf(key) {
   const now = new Date()
   const end = dayEnd(now)
+  const cr = parseCustomRange(key)
+  if (cr) return cr
   switch (key) {
     case 'today': return [dayStart(now), end]
+    case 'yesterday': return [dayStart(now) - DAY, dayStart(now) - 1]
     case '7d': return [dayStart(now) - 6 * DAY, end]
     case 'month': return [new Date(now.getFullYear(), now.getMonth(), 1).getTime(), end]
     case 'year': return [new Date(now.getFullYear(), 0, 1).getTime(), end]
     default: return [0, 4102444800000]
   }
 }
-export const RANGES = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['month', 'Tháng này'], ['year', 'Năm nay'], ['all', 'Tất cả']]
+export const RANGES = [['today', 'Hôm nay'], ['yesterday', 'Hôm qua'], ['7d', '7 ngày'], ['month', 'Tháng này'], ['year', 'Năm nay'], ['all', 'Tất cả']]
+
+/** Khoảng tự chọn mã hóa thành chuỗi 'c:<ngày đầu ms>:<ngày cuối ms>' để dùng chung chỗ với các khoảng chọn nhanh */
+const customKey = (a, b) => `c:${a}:${b}`
+function parseCustomRange(key) {
+  const m = /^c:(\d+):(\d+)$/.exec(String(key || ''))
+  if (!m) return null
+  const a = Number(m[1]), b = Number(m[2])
+  return [Math.min(a, b), Math.max(a, b) + DAY - 1]
+}
+export const isCustomRange = (key) => !!parseCustomRange(key)
+const shortDate = (ms) => { const d = new Date(ms); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}` + (d.getFullYear() !== new Date().getFullYear() ? '/' + d.getFullYear() : '') }
+export function rangeLabel(key) {
+  const r = parseCustomRange(key)
+  if (!r) return (RANGES.find(([k]) => k === key) || [])[1] || ''
+  const a = dayStart(new Date(r[0])), b = dayStart(new Date(r[1]))
+  return a === b ? shortDate(a) : `${shortDate(a)} – ${shortDate(b)}`
+}
+
+/** Lịch chọn khoảng ngày: bấm ngày đầu rồi ngày cuối (bấm 1 ngày rồi Áp dụng = chỉ ngày đó) */
+const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
+export function RangeCalendar({ value, onApply, onClose }) {
+  const init = parseCustomRange(value)
+  const [a, setA] = useState(init ? dayStart(new Date(init[0])) : null)
+  const [b, setB] = useState(init ? dayStart(new Date(init[1])) : null)
+  const [hover, setHover] = useState(null)
+  const base = new Date(init ? init[1] : Date.now())
+  const [view, setView] = useState({ y: base.getFullYear(), m: base.getMonth() })
+  const today = dayStart()
+  function pick(d) {
+    if (a == null || b != null) { setA(d); setB(null) }
+    else if (d < a) { setB(a); setA(d) }
+    else setB(d)
+  }
+  const lo = a, hi = b ?? (a != null && hover != null ? Math.max(a, hover) : a)
+  const lo2 = b == null && a != null && hover != null ? Math.min(a, hover) : lo
+  function month(y, m) {
+    const first = new Date(y, m, 1)
+    const lead = (first.getDay() + 6) % 7
+    const days = new Date(y, m + 1, 0).getDate()
+    const cells = []
+    for (let i = 0; i < lead; i++) cells.push(null)
+    for (let d = 1; d <= days; d++) cells.push(new Date(y, m, d).getTime())
+    return html`<div class="rc-month"><div class="rc-title">Tháng ${m + 1}/${y}</div>
+      <div class="rc-grid">${WEEKDAYS.map((w) => html`<div class="rc-wd">${w}</div>`)}
+        ${cells.map((d) => d == null ? html`<div></div>` : html`<button type="button"
+          class=${'rc-day' + (d === today ? ' today' : '') + (lo2 != null && d >= lo2 && d <= hi ? ' in' : '') + (d === lo2 || d === hi ? ' end' : '')}
+          onClick=${() => pick(d)} onMouseEnter=${() => setHover(d)}>${new Date(d).getDate()}</button>`)}</div></div>`
+  }
+  const shift = (n) => setView(({ y, m }) => { const d = new Date(y, m + n, 1); return { y: d.getFullYear(), m: d.getMonth() } })
+  const prev = new Date(view.y, view.m - 1, 1)
+  const quick = (from, to) => { setA(from); setB(to); const d = new Date(to); setView({ y: d.getFullYear(), m: d.getMonth() }) }
+  const now = new Date()
+  return html`<${Modal} title="Chọn khoảng thời gian" onClose=${onClose}>
+    <div class="rc">
+      <div class="row rc-nav"><button type="button" class="ghost sm" onClick=${() => shift(-1)}>‹ Tháng trước</button><span class="grow"></span>
+        <button type="button" class="ghost sm" onClick=${() => shift(1)}>Tháng sau ›</button></div>
+      <div class="rc-months">${month(prev.getFullYear(), prev.getMonth())}${month(view.y, view.m)}</div>
+      <div class="chips" style="margin-top:8px">
+        <button type="button" class="chip" onClick=${() => quick(new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(), new Date(now.getFullYear(), now.getMonth(), 0).getTime())}>Tháng trước</button>
+        <button type="button" class="chip" onClick=${() => quick(today - 29 * DAY, today)}>30 ngày</button>
+        <button type="button" class="chip" onClick=${() => { const w = (now.getDay() + 6) % 7; quick(today - w * DAY, today) }}>Tuần này</button>
+      </div>
+      <div class="row" style="margin-top:10px;align-items:center">
+        <div class="grow small">${a == null ? 'Bấm chọn ngày bắt đầu' : b == null ? html`Từ <b>${fmtDate(a)}</b> — bấm ngày kết thúc (hoặc Áp dụng để xem 1 ngày)` : html`Từ <b>${fmtDate(a)}</b> đến <b>${fmtDate(b)}</b>`}</div>
+        <button type="button" class="ghost" onClick=${onClose}>Hủy</button>
+        <button type="button" disabled=${a == null} onClick=${() => onApply(customKey(a, b ?? a))}>Áp dụng</button>
+      </div>
+    </div>
+  <//>`
+}
+
+/** Chọn khoảng thời gian: các mục có sẵn + "Tùy chọn" (mở lịch). chipsClass / selectClass: cho trang tự ẩn/hiện theo màn hình */
+export function RangePicker({ value, onChange, chipsClass = '', selectClass = '', select = false }) {
+  const [open, setOpen] = useState(false)
+  const custom = isCustomRange(value)
+  const items = [...RANGES, ['custom', custom ? '📅 ' + rangeLabel(value) : '📅 Tùy chọn']]
+  const choose = (k) => { if (k === 'custom' || k === 'recustom') setOpen(true); else onChange(k) }
+  return html`${!select && html`<span class=${chipsClass}><${Chips} items=${items} value=${custom ? 'custom' : value} onChange=${choose} /></span>`}
+    ${(select || selectClass) && html`<select class=${selectClass} value=${custom ? 'custom' : value} onChange=${(e) => choose(e.target.value)} aria-label="Khoảng thời gian">
+      ${items.map(([k, l]) => html`<option value=${k}>${l}</option>`)}${custom && html`<option value="recustom">📅 Chọn khoảng khác…</option>`}</select>`}
+    ${open && html`<${RangeCalendar} value=${value} onClose=${() => setOpen(false)} onApply=${(k) => { setOpen(false); onChange(k) }} />`}`
+}
 
 // ---------- Gọi máy chủ ----------
 export function friendly(msg = '') {

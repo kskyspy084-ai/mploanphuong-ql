@@ -1,4 +1,4 @@
-import { html, useState, useEffect, useAsync, rpc, q, sb, vnd, fmtDateTime, fmtDate, rangeOf, RANGES, Chips, Loading, isAdmin, can, attempt, Modal, pointMoney, allRows, toast, bankAccounts, bankLabel, app, warehouseName, currentWarehouseId } from '../lib.js'
+import { html, useState, useEffect, useAsync, rpc, q, sb, vnd, fmtDateTime, fmtDate, rangeOf, RANGES, RangePicker, rangeLabel, Chips, Loading, isAdmin, can, attempt, Modal, pointMoney, allRows, toast, bankAccounts, bankLabel, app, warehouseName, currentWarehouseId } from '../lib.js'
 import { BillModal } from '../bill.js'
 import { XlsxSheet } from '../xlsx.js'
 
@@ -119,10 +119,8 @@ export function Orders({ params }) {
 
   return html`<div class="col">
     <h1 class="ord-title">Đơn hàng</h1>
-    <div class="row ord-filters"><span class="ord-chips"><${Chips} items=${RANGES} value=${range} onChange=${(r) => { setRange(r); setLimit(PAGE) }} /></span>
+    <div class="row ord-filters"><${RangePicker} value=${range} chipsClass="ord-chips" selectClass="ord-range" onChange=${(r) => { setRange(r); setLimit(PAGE) }} />
       <input class="grow ord-search" style="max-width:340px" placeholder="Tìm mã đơn, tên / SĐT khách, tên sản phẩm" value=${term} onInput=${(e) => setTerm(e.target.value)} />
-      <select class="ord-range" value=${range} onChange=${(e) => { setRange(e.target.value); setLimit(PAGE) }} aria-label="Khoảng thời gian">
-        ${RANGES.map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select>
       <select class="ord-pay" value=${paymentFilter} onChange=${(e) => { setPaymentFilter(e.target.value); setLimit(PAGE) }} aria-label="Lọc theo phương thức thanh toán">
         <option value="all">Mọi hình thức</option><option value="Chuyển khoản">Chuyển khoản</option><option value="Tiền mặt">Tiền mặt</option>
       </select>

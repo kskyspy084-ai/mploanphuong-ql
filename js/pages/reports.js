@@ -1,4 +1,4 @@
-import { html, useState, useAsync, rpc, vnd, num, rangeOf, RANGES, Chips, Stat, Loading } from '../lib.js'
+import { html, useState, useAsync, rpc, vnd, num, rangeOf, RANGES, RangePicker, rangeLabel, Chips, Stat, Loading } from '../lib.js'
 
 export function Reports() {
   const [range, setRange] = useState('month')
@@ -13,7 +13,7 @@ export function Reports() {
   }, [range])
   return html`<div class="col">
     <h1>Báo cáo kinh doanh</h1>
-    <${Chips} items=${RANGES} value=${range} onChange=${setRange} />
+    <${RangePicker} value=${range} onChange=${setRange} />
     <${Chips} items=${[['overview', 'Tổng quan'], ['product', 'Theo sản phẩm'], ['supplier', 'Theo nhà cung cấp']]} value=${tab} onChange=${setTab} />
     ${loading || !data ? html`<${Loading} />` : tab === 'overview' ? html`<${Overview} d=${data} />` : tab === 'product' ? html`<${ProfitTable} rows=${data.products} kind="product" />` : html`<${ProfitTable} rows=${data.suppliers} kind="supplier" />`}
   </div>`
