@@ -4,6 +4,21 @@ import { XlsxSheet } from '../xlsx.js'
 
 const PAGE = 100
 
+/**
+ * Bộ lọc ô tìm: mã đơn, tên / SĐT khách, và TÊN SẢN PHẨM (đơn có dòng hàng khớp, trong khoảng ngày đang xem).
+ * Trả về chuỗi cho .or() của Supabase.
+ */
+async function searchFilter(search, from, to) {
+  const s = String(search).replace(/[,()*%\\"]/g, ' ').trim()
+  const base = `code.ilike.%${s}%,customer_name.ilike.%${s}%,customer_phone.ilike.%${s}%`
+  if (!s) return base
+  // đơn mới nhất trước (mã đơn tăng dần theo thời gian); danh sách đơn tự lọc lại theo khoảng ngày
+  const items = await q(sb.from('order_items').select('order_id').ilike('product_name', `%${s}%`)
+    .order('order_id', { ascending: false }).limit(800)).catch(() => [])
+  const ids = [...new Set(items.map((x) => x.order_id).filter(Boolean))]
+  return ids.length ? `${base},id.in.(${ids.join(',')})` : base
+}
+
 export function Orders({ params }) {
   const [range, setRange] = useState('today')
   const [term, setTerm] = useState('')
@@ -26,7 +41,7 @@ export function Orders({ params }) {
   const { data: rows, loading, reload: reloadRows } = useAsync(async () => {
     const [from, to] = rangeOf(range)
     let query = sb.from('orders').select('*').gte('created_at', from).lte('created_at', to).order('created_at', { ascending: false }).range(0, limit - 1)
-    if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
+    if (search) query = query.or(await searchFilter(search, from, to))
     if (paymentFilter !== 'all') query = query.eq('payment_method', paymentFilter)
     if (bankFilter !== 'all') query = query.eq('bank_account->>number', bankFilter)
     if (wh) query = query.eq('warehouse_id', Number(wh))
@@ -65,10 +80,11 @@ export function Orders({ params }) {
     setExporting(true)
     try {
       const [from, to] = rangeOf(range)
+      const filter = search ? await searchFilter(search, from, to) : ''
       const rows = await allRows((f, t) => {
         let query = sb.from('orders').select('*').gte('created_at', from).lte('created_at', to)
           .order('created_at', { ascending: false }).range(f, t)
-        if (search) query = query.or(`code.ilike.%${search}%,customer_name.ilike.%${search}%,customer_phone.ilike.%${search}%`)
+        if (search) query = query.or(filter)
         if (paymentFilter !== 'all') query = query.eq('payment_method', paymentFilter)
         if (bankFilter !== 'all') query = query.eq('bank_account->>number', bankFilter)
         if (wh) query = query.eq('warehouse_id', Number(wh))
@@ -104,7 +120,7 @@ export function Orders({ params }) {
   return html`<div class="col">
     <h1 class="ord-title">Đơn hàng</h1>
     <div class="row ord-filters"><span class="ord-chips"><${Chips} items=${RANGES} value=${range} onChange=${(r) => { setRange(r); setLimit(PAGE) }} /></span>
-      <input class="grow ord-search" style="max-width:340px" placeholder="Tìm mã đơn, tên, SĐT khách" value=${term} onInput=${(e) => setTerm(e.target.value)} />
+      <input class="grow ord-search" style="max-width:340px" placeholder="Tìm mã đơn, tên / SĐT khách, tên sản phẩm" value=${term} onInput=${(e) => setTerm(e.target.value)} />
       <select class="ord-range" value=${range} onChange=${(e) => { setRange(e.target.value); setLimit(PAGE) }} aria-label="Khoảng thời gian">
         ${RANGES.map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select>
       <select class="ord-pay" value=${paymentFilter} onChange=${(e) => { setPaymentFilter(e.target.value); setLimit(PAGE) }} aria-label="Lọc theo phương thức thanh toán">
