@@ -820,3 +820,17 @@ body.cd-body { background: #fff; }
 }
 .cd-video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
 .cd:has(.cd-video) .cd-foot { opacity: .35; }
+/* Điều khiển màn hình khách (web quản lý), dễ bấm trên điện thoại */
+.cd-ctl { display: grid; grid-template-columns: repeat(4, auto); justify-content: start; gap: 6px; }
+.cd-vol { display: flex; align-items: center; gap: 6px; }
+.cd-vol input[type=range] { flex: 1; max-width: 260px; min-width: 80px; accent-color: var(--pri, #d63384); }
+.cd-vol button { min-width: 44px; font-size: 18px; padding: 6px 10px; }
+.cd-vol-num { min-width: 70px; }
+@media (max-width: 600px) {
+  .cd-ctl { grid-template-columns: repeat(2, 1fr); }
+  .cd-ctl button { min-height: 46px; }
+  .cd-vol input[type=range] { max-width: none; }
+}
+.cd-black { position: fixed; inset: 0; background: #000; cursor: none; }
+.cd:has(.cd-black) { background: #000; }
+.cd:has(.cd-black) .cd-foot { display: none; }

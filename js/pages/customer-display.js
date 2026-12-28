@@ -10,6 +10,22 @@ const QR_TTL = 10 * 60 * 1000          // mã QR hiện tối đa 10 phút rồi
 const PAID_TTL = 12 * 1000             // "Cảm ơn" hiện 12 giây
 const VCACHE = 'man-hinh-khach-video'
 
+/** Hẹn giờ màn hình đen: { enabled, off: '22:00', on: '08:00' } -> { off, at } theo mốc giờ gần nhất đã qua, hoặc null */
+export function scheduleState(sch, now = Date.now()) {
+  const hm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '')); return m ? [Number(m[1]), Number(m[2])] : null }
+  const a = hm(sch?.off), b = hm(sch?.on)
+  if (!sch?.enabled || !a || !b) return null
+  let best = null
+  for (const back of [0, 1]) {
+    for (const [t, off] of [[a, true], [b, false]]) {
+      const d = new Date(now); d.setDate(d.getDate() - back); d.setHours(t[0], t[1], 0, 0)
+      const at = d.getTime()
+      if (at <= now && (!best || at > best.at)) best = { off, at }
+    }
+  }
+  return best
+}
+
 /** Cài đặt video (web quản lý › Màn hình khách), hỏi lại mỗi 30 giây */
 function useDisplayConfig() {
   const [cfg, setCfg] = useState(() => app.settings.customer_display || null)
@@ -98,13 +114,14 @@ function useLocalVideos(list) {
 }
 
 /** Phát 1 video (điều khiển từ ngoài: đang phát video nào, dừng, tắt tiếng); hết video thì báo onEnded */
-function VideoPlayer({ video, paused, muted, single, onEnded, onMuteBlocked }) {
+function VideoPlayer({ video, paused, muted, volume = 100, single, onEnded, onMuteBlocked }) {
   if (!video) return null
   return html`<video class="cd-video" key=${video.id} src=${video.src} autoplay playsinline
     muted=${muted} loop=${single} onEnded=${onEnded} onError=${onEnded}
     ref=${(el) => {
       if (!el) return
       el.muted = muted
+      el.volume = Math.max(0, Math.min(1, volume / 100))
       if (paused) { if (!el.paused) el.pause(); return }
       if (el.paused) el.play().catch(() => { if (!el.muted) { el.muted = true; onMuteBlocked?.(); el.play().catch(() => {}) } })
     }} />`
@@ -124,6 +141,8 @@ export function CustomerDisplay() {
   const [vi, setVi] = useState(0)
   const [paused, setPaused] = useState(false)
   const [muteCmd, setMuteCmd] = useState(null)          // null = theo cài đặt "Phát có tiếng"
+  const [scr, setScr] = useState(() => { try { return JSON.parse(localStorage.getItem('cd-screen')) || null } catch { return null } })   // bật / tắt tay từ web: { off, at }
+  const [volume, setVolume] = useState(() => { const v = Number(localStorage.getItem('cd-volume')); return v >= 0 && v <= 100 && localStorage.getItem('cd-volume') != null ? v : 100 })   // âm lượng video 0–100
   const [touched, setTouched] = useState(false)          // đã chạm màn hình: trình duyệt cho phát tiếng
   const [startAt] = useState(Date.now())
   const lastCmd = useState({ at: 0 })[0]
@@ -180,6 +199,11 @@ export function CustomerDisplay() {
       lastCmd.at = at
       if (typeof c.paused === 'boolean') setPaused(c.paused)
       if (typeof c.muted === 'boolean') setMuteCmd(c.muted)
+      if (c.action === 'screen' && typeof c.screenOff === 'boolean') {
+        const v = { off: c.screenOff, at }
+        setScr(v); try { localStorage.setItem('cd-screen', JSON.stringify(v)) } catch { /* bỏ qua */ }
+      }
+      if (Number.isFinite(c.volume)) { const v = Math.max(0, Math.min(100, Math.round(c.volume))); setVolume(v); try { localStorage.setItem('cd-volume', String(v)) } catch { /* bỏ qua */ } }
       if (at < startAt) return                       // lệnh cũ (trước khi mở trang): chỉ giữ trạng thái dừng / tiếng
       if (c.action === 'next') setVi((x) => x + 1)
       else if (c.action === 'prev') setVi((x) => Math.max(0, x - 1))
@@ -217,11 +241,14 @@ export function CustomerDisplay() {
   const cur = videos.length ? videos[vi % videos.length] : null
 
   // Báo tình trạng về web quản lý: khi đổi trạng thái và mỗi 20 giây (để web biết máy còn chạy)
-  const statusSig = JSON.stringify([mode, cur?.id, paused, muted, videos.length, vstates])
+  // Màn hình đen: lệnh bật / tắt tay từ web, hoặc hẹn giờ (cái nào mới hơn thì theo cái đó)
+  const sched = scheduleState(dcfg?.screen_schedule, now)
+  const screenOff = scr && (!sched || Number(scr.at) > sched.at) ? !!scr.off : !!sched?.off
+  const statusSig = JSON.stringify([mode, screenOff, cur?.id, paused, muted, volume, videos.length, vstates])
   useEffect(() => {
     if (!wid) return
     const send = () => sb.rpc('display_report', { p_warehouse_id: wid, p: {
-      mode, paused, muted, index: videos.length ? vi % videos.length : null, name: cur?.name || '',
+      mode, screenOff, paused, muted, volume, index: videos.length ? vi % videos.length : null, name: cur?.name || '',
       playlist: videos.map((v) => v.name), needTouch: wantSound && muteBlocked && !touched,
       videos: videoList.map((v) => ({ id: v.id || v.url, name: v.name, ...(vstates[v.id || v.url] || { state: 'wait' }) })), at: Date.now()
     } }).then(() => {}, () => {})
@@ -246,8 +273,10 @@ export function CustomerDisplay() {
   } else if (mode === 'paid') {
     body = html`<div class="cd-idle"><div class="cd-check">✓</div><div class="cd-thanks">Cảm ơn quý khách!</div>
       ${Number(p.amount) > 0 && html`<div class="cd-sub">Đã thanh toán ${vnd(p.amount)}</div>`}<div class="cd-sub">Hẹn gặp lại 💖</div></div>`
+  } else if (screenOff) {
+    body = html`<div class="cd-black"></div>`
   } else if (videos.length) {
-    body = html`<${VideoPlayer} video=${videos[vi % videos.length]} paused=${paused} muted=${muted} single=${videos.length === 1}
+    body = html`<${VideoPlayer} video=${videos[vi % videos.length]} paused=${paused} muted=${muted} volume=${volume} single=${videos.length === 1}
       onEnded=${() => setVi((x) => x + 1)} onMuteBlocked=${() => setMuteBlocked(true)} />`
   } else {
     body = html`<div class="cd-idle"><img class="cd-logo" src="logo.webp" alt="" /><div class="cd-thanks">${storeName}</div>

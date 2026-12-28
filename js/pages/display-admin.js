@@ -94,9 +94,12 @@ export function DisplayAdmin() {
     save({ ...cfg, videos: cfg.videos.filter((x) => x.id !== v.id) }, 'Đã xóa video')
   }
   const playing = cfg.videos.filter((v) => v.on)
+  const sch = { enabled: false, off: '22:00', on: '08:00', ...(cfg.screen_schedule || {}) }
+  const saveSch = (patch) => save({ ...cfg, screen_schedule: { ...sch, ...patch } }, 'Đã lưu giờ tắt / bật màn hình')
 
   return html`<div class="col">
     <h1>Màn hình khách</h1>
+    <${DisplayControl} />
     <div class="card col">
       <div class="small muted">Máy đặt ở quầy, quay về phía khách: hiện <b>mã QR chuyển khoản</b> khi thu ngân bấm "Mã QR chuyển khoản",
         lúc chưa có khách thì <b>chiếu video quảng cáo</b> bên dưới. Mở trên máy đó (đăng nhập bằng tài khoản gắn đúng kho):</div>
@@ -110,10 +113,13 @@ export function DisplayAdmin() {
         <b>Chiếu video khi chưa có khách thanh toán</b></label>
       <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" style="width:18px;height:18px" checked=${cfg.sound} onChange=${(e) => save({ ...cfg, sound: e.target.checked })} />
         <span>Phát có tiếng <span class="muted small">(trình duyệt chỉ cho bật tiếng sau khi đã chạm vào màn hình khách 1 lần)</span></span></label>
+      <label class="row" style="gap:8px;cursor:pointer;flex-wrap:wrap"><input type="checkbox" style="width:18px;height:18px" checked=${!!sch.enabled} onChange=${(e) => saveSch({ enabled: e.target.checked })} />
+        <span>Tự tắt màn hình lúc</span>
+        <input type="time" style="width:auto" value=${sch.off} onChange=${(e) => e.target.value && saveSch({ off: e.target.value })} />
+        <span>và tự bật lúc</span>
+        <input type="time" style="width:auto" value=${sch.on} onChange=${(e) => e.target.value && saveSch({ on: e.target.value })} /></label>
       <div class="small muted">${playing.length ? `Đang chiếu lần lượt ${playing.length} video, hết thì quay lại từ đầu.` : 'Chưa có video nào đang bật: màn hình khách hiện logo cửa hàng.'}</div>
     </div>
-
-    <${DisplayControl} />
 
     <div class="card col">
       <h2 style="margin:0">Thêm video từ Google Drive</h2>
@@ -177,12 +183,14 @@ function DisplayControl() {
   const online = row?.status_at && Date.now() - Number(row.status_at) < 60000
   const last = row?.command || {}
   async function send(action, extra = {}) {
-    const cmd = { paused: !!last.paused, muted: typeof last.muted === 'boolean' ? last.muted : (st ? !!st.muted : true), ...extra, action, at: Date.now() }
+    const cmd = { paused: !!last.paused, muted: typeof last.muted === 'boolean' ? last.muted : (st ? !!st.muted : true), volume: vol, ...extra, action, at: Date.now() }
     await attempt(() => rpc('display_command', { p_warehouse_id: wid, p: cmd }))
     setRow((r) => ({ ...(r || {}), command: cmd, command_at: cmd.at }))
   }
   const paused = st ? !!st.paused : !!last.paused
   const muted = st ? !!st.muted : (typeof last.muted === 'boolean' ? last.muted : true)
+  const vol = Number.isFinite(last.volume) && (!st || Number(last.command_at || row?.command_at || 0) > Number(row?.status_at || 0)) ? last.volume : Number.isFinite(st?.volume) ? st.volume : 100
+  const setVol = (v) => { v = Math.max(0, Math.min(100, Math.round(v / 10) * 10)); send('volume', { volume: v, ...(v > 0 && muted ? { muted: false } : {}) }) }
   const loading = (st?.videos || []).filter((v) => v.state === 'loading' || v.state === 'wait')
   const errors = (st?.videos || []).filter((v) => v.state === 'error')
   return html`<div class="card col">
@@ -192,19 +200,28 @@ function DisplayControl() {
     <div class="small">${online ? html`<span class="ok">● Máy đang chạy</span>` : html`<span class="bad">● Không thấy máy</span>`}
       ${row?.status_at ? html` <span class="muted">• báo lúc ${fmtDateTime(row.status_at)}</span>` : html` <span class="muted">• chưa có máy nào mở màn hình khách của kho này</span>`}</div>
     ${st && html`<div>${st.mode === 'qr' ? '📲 Đang hiện mã QR cho khách' : st.mode === 'paid' ? '✓ Đang hiện "Cảm ơn"'
+      : st.screenOff ? '🌙 Màn hình đang tắt (màn hình đen)'
       : st.playlist?.length ? html`${paused ? '⏸ Đang dừng' : '▶️ Đang chiếu'}: <b>${st.name}</b> <span class="muted">(${(st.index || 0) + 1}/${st.playlist.length})</span>${muted ? ' 🔇' : ' 🔊'}`
       : '🖼️ Đang hiện logo (chưa có video sẵn sàng)'}</div>`}
     ${st?.mode === 'qr' && html`<div><button class="ghost sm" onClick=${() => rpc('qr_display_set', { p_warehouse_id: wid, p: { kind: 'clear', at: Date.now() } }).then(() => toast('Đã tắt mã QR trên máy ở quầy'), (e) => toast('Lỗi: ' + e.message, true))}>✕ Tắt mã QR đang hiện</button></div>`}
     ${st?.needTouch && html`<div class="small warn">Máy cần được chạm vào màn hình 1 lần thì mới phát được tiếng.</div>`}
     ${loading.length > 0 && html`<div class="small muted">Đang tải về máy: ${loading.map((v) => `${v.name}${v.pct ? ' ' + v.pct + '%' : ''}`).join(', ')}</div>`}
     ${errors.length > 0 && html`<div class="small bad">Không tải được: ${errors.map((v) => `${v.name} (${v.error || 'lỗi'})`).join('; ')}</div>`}
-    <div class="row" style="gap:6px;flex-wrap:wrap">
+    <div class="cd-ctl">
       <button class="ghost" disabled=${!wid} onClick=${() => send('prev')} title="Video trước">⏮ Trước</button>
       ${paused ? html`<button disabled=${!wid} onClick=${() => send('play', { paused: false })}>▶️ Phát</button>`
         : html`<button disabled=${!wid} onClick=${() => send('pause', { paused: true })}>⏸ Dừng</button>`}
       <button class="ghost" disabled=${!wid} onClick=${() => send('next')} title="Video sau">Sau ⏭</button>
-      <button class="ghost" disabled=${!wid} onClick=${() => send(muted ? 'unmute' : 'mute', { muted: !muted })}>${muted ? '🔊 Bật tiếng' : '🔇 Tắt tiếng'}</button>
+      ${st?.screenOff ? html`<button disabled=${!wid} onClick=${() => send('screen', { screenOff: false })} title="Chiếu lại video / logo">☀️ Bật màn hình</button>`
+        : html`<button class="ghost" disabled=${!wid} onClick=${() => send('screen', { screenOff: true })} title="Màn hình đen, dừng video. Khách thanh toán vẫn hiện mã QR">🌙 Tắt màn hình</button>`}
       <button class="ghost" disabled=${!wid} onClick=${() => confirm('Tải lại trang trên máy ở quầy?') && send('reload')} title="Tải lại trang màn hình khách (khi vừa cập nhật web)">⟳ Tải lại máy</button>
+    </div>
+    <div class="cd-vol">
+      <button class="ghost" disabled=${!wid} onClick=${() => send(muted ? 'unmute' : 'mute', { muted: !muted })} title=${muted ? 'Bật tiếng' : 'Tắt tiếng'}>${muted ? '🔇' : '🔊'}</button>
+      <button class="ghost" disabled=${!wid || vol <= 0} onClick=${() => setVol(vol - 10)} title="Giảm âm lượng">－</button>
+      <input type="range" min="0" max="100" step="10" value=${vol} disabled=${!wid} onChange=${(e) => setVol(Number(e.target.value))} aria-label="Âm lượng" />
+      <button class="ghost" disabled=${!wid || vol >= 100} onClick=${() => setVol(vol + 10)} title="Tăng âm lượng">＋</button>
+      <b class="cd-vol-num">${muted ? 'Tắt tiếng' : vol + '%'}</b>
     </div>
     ${st?.playlist?.length > 1 && html`<div class="chips">${st.playlist.map((n, i) => html`<button type="button" class=${'chip' + (i === st.index ? ' on' : '')} onClick=${() => send('goto', { index: i, paused: false })}>${i + 1}. ${n}</button>`)}</div>`}`}
   </div>`
