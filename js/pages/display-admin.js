@@ -194,6 +194,7 @@ function DisplayControl() {
     ${st && html`<div>${st.mode === 'qr' ? '📲 Đang hiện mã QR cho khách' : st.mode === 'paid' ? '✓ Đang hiện "Cảm ơn"'
       : st.playlist?.length ? html`${paused ? '⏸ Đang dừng' : '▶️ Đang chiếu'}: <b>${st.name}</b> <span class="muted">(${(st.index || 0) + 1}/${st.playlist.length})</span>${muted ? ' 🔇' : ' 🔊'}`
       : '🖼️ Đang hiện logo (chưa có video sẵn sàng)'}</div>`}
+    ${st?.mode === 'qr' && html`<div><button class="ghost sm" onClick=${() => rpc('qr_display_set', { p_warehouse_id: wid, p: { kind: 'clear', at: Date.now() } }).then(() => toast('Đã tắt mã QR trên máy ở quầy'), (e) => toast('Lỗi: ' + e.message, true))}>✕ Tắt mã QR đang hiện</button></div>`}
     ${st?.needTouch && html`<div class="small warn">Máy cần được chạm vào màn hình 1 lần thì mới phát được tiếng.</div>`}
     ${loading.length > 0 && html`<div class="small muted">Đang tải về máy: ${loading.map((v) => `${v.name}${v.pct ? ' ' + v.pct + '%' : ''}`).join(', ')}</div>`}
     ${errors.length > 0 && html`<div class="small bad">Không tải được: ${errors.map((v) => `${v.name} (${v.error || 'lỗi'})`).join('; ')}</div>`}

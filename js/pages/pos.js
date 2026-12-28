@@ -141,6 +141,7 @@ export function Pos({ params = [] }) {
   const [ckNote, setCkNote] = useState(() => { try { return localStorage.getItem('bs-pos-ck-note') ?? CK_NOTE } catch { return CK_NOTE } })   // nội dung chuyển khoản, nhớ trên máy này
   const saveCkNote = (v) => { setCkNote(v); try { localStorage.setItem('bs-pos-ck-note', v) } catch { /* bỏ qua */ } }
   const [bankQr, setBankQr] = useState(null)       // { bank, amount, content } đang hiện mã QR chuyển khoản
+  const [qrOn, setQrOn] = useState(null)           // mã QR đang hiện trên màn hình khách: { amount, number }
   const searchRef = useRef()
   // Điện thoại: giỏ hàng nằm dưới danh sách sản phẩm -> thanh "Giỏ hàng • Thanh toán" ở cuối màn hình, bấm là cuộn tới giỏ
   const cartRef = useRef(null)
@@ -510,6 +511,8 @@ export function Pos({ params = [] }) {
       }
       setPaidId(id)
       if (method === 'Chuyển khoản') showOnDisplay({ kind: 'paid', amount: onDebt ? prepaid : total })
+      else if (qrOn) showOnDisplay({ kind: 'clear' })   // đã hiện QR nhưng khách trả cách khác
+      setQrOn(null)
       if (draft) { await rpc('pos_draft_delete', { p_id: draft.id }).catch(() => {}); loadDrafts() }   // đơn tạm đã hoàn thành
       resetCart()
       setMtab('pick')
@@ -521,6 +524,21 @@ export function Pos({ params = [] }) {
     const wid = currentWarehouseId()
     if (wid) rpc('qr_display_set', { p_warehouse_id: wid, p: { ...p, at: Date.now() } }).catch(() => {})
   }
+  // Tự tắt mã QR trên màn hình khách khi: đổi sang cách trả khác, đổi tài khoản nhận, số tiền thay đổi, bỏ / hủy đơn, rời trang Bán hàng
+  const qrAmt = onDebt ? prepaid : total
+  const qrBank = bankAccounts().find((x) => x.id === bankId)?.number
+  useEffect(() => {
+    if (!qrOn) return
+    if (method !== 'Chuyển khoản' || !cart.length || qrAmt !== qrOn.amount || String(qrBank) !== String(qrOn.number)) hideQrOnDisplay()
+  }, [qrOn, method, cart.length, qrAmt, qrBank])
+  const qrOnRef = useRef(null); qrOnRef.current = qrOn
+  useEffect(() => () => { if (qrOnRef.current) showOnDisplay({ kind: 'clear' }) }, [])
+  useEffect(() => {
+    const bye = () => { if (qrOnRef.current) showOnDisplay({ kind: 'clear' }) }
+    window.addEventListener('pagehide', bye)
+    return () => window.removeEventListener('pagehide', bye)
+  }, [])
+  function hideQrOnDisplay() { showOnDisplay({ kind: 'clear' }); setQrOn(null) }
   function resetCart() {
     try { localStorage.removeItem(cartStorageKey) } catch { /* storage can be unavailable in private mode */ }
     setCart([]); setCustomer(null); setDiscount(0); setGiven(0); setMethod('Tiền mặt'); setDraft(null); setVoucherCodes([]); setVouchers({}); setOnDebt(false); setPrepaid(0); setEditInfo(null)
@@ -740,7 +758,8 @@ export function Pos({ params = [] }) {
             <input value=${ckNote} maxLength="25" placeholder=${CK_NOTE} onInput=${(e) => saveCkNote(e.target.value)} />
             ${cleanContent(content) !== content.trim() && html`<span class="small muted">Trong mã QR sẽ là: <b>${cleanContent(content)}</b> (ngân hàng chỉ nhận chữ không dấu)</span>`}</label>
           <button type="button" class="soft" disabled=${!bankBin(b)} title=${bankBin(b) ? '' : 'Chưa nhận ra mã ngân hàng này'}
-            onClick=${() => { setBankQr({ bank: b, amount: amt, content }); showOnDisplay({ kind: 'qr', bank: { bank: b.bank, number: b.number, name: b.name || '' }, amount: amt, content }) }}>📲 Mã QR chuyển khoản${amt > 0 ? ' ' + vnd(amt) : ''}</button>`
+            onClick=${() => { setBankQr({ bank: b, amount: amt, content }); showOnDisplay({ kind: 'qr', bank: { bank: b.bank, number: b.number, name: b.name || '' }, amount: amt, content }); setQrOn({ amount: amt, number: b.number }) }}>📲 Mã QR chuyển khoản${amt > 0 ? ' ' + vnd(amt) : ''}</button>
+          ${qrOn && html`<button type="button" class="ghost sm" onClick=${hideQrOnDisplay} title="Khách không chuyển khoản nữa">✕ Tắt mã QR trên màn hình khách</button>`}`
         })()}
       </div>` : html`<div class="small muted">Chưa khai báo tài khoản nhận chuyển khoản (Cài đặt › Tài khoản ngân hàng).</div>`)}
       ${customer && html`<label class="row small" style="gap:8px;cursor:pointer"><input type="checkbox" checked=${onDebt} onChange=${(e) => { setOnDebt(e.target.checked); setPrepaid(0) }} />

@@ -6,7 +6,7 @@ import { html, useState, useEffect, sb, app, vnd, isAdmin, currentWarehouseId, w
 import { qrMatrix } from '../khach-qr.js'
 import { bankBin, vietQrPayload, cleanContent } from '../vietqr.js'
 
-const QR_TTL = 15 * 60 * 1000          // mã QR hiện tối đa 15 phút rồi tự về màn hình chờ
+const QR_TTL = 10 * 60 * 1000          // mã QR hiện tối đa 10 phút rồi tự về màn hình chờ (phòng trang Bán hàng bị tắt ngang)
 const PAID_TTL = 12 * 1000             // "Cảm ơn" hiện 12 giây
 const VCACHE = 'man-hinh-khach-video'
 
