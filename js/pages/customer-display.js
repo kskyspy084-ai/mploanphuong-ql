@@ -8,6 +8,82 @@ import { bankBin, vietQrPayload, cleanContent } from '../vietqr.js'
 
 const QR_TTL = 15 * 60 * 1000          // mã QR hiện tối đa 15 phút rồi tự về màn hình chờ
 const PAID_TTL = 12 * 1000             // "Cảm ơn" hiện 12 giây
+const VCACHE = 'man-hinh-khach-video'
+
+/** Cài đặt video (web quản lý › Màn hình khách), hỏi lại mỗi 30 giây */
+function useDisplayConfig() {
+  const [cfg, setCfg] = useState(() => app.settings.customer_display || null)
+  useEffect(() => {
+    let alive = true
+    const load = async () => {
+      const { data, error } = await sb.from('store_settings').select('value').eq('key', 'customer_display').maybeSingle()
+      if (!alive || error) return
+      let v = data?.value ?? null
+      try { if (typeof v === 'string') v = JSON.parse(v) } catch { v = null }
+      setCfg((old) => (JSON.stringify(old) === JSON.stringify(v) ? old : v))
+    }
+    load()
+    const t = setInterval(load, 30000)
+    return () => { alive = false; clearInterval(t) }
+  }, [])
+  return cfg
+}
+
+/** Tải video về lưu trong máy (Cache Storage) một lần, phát từ máy: mất mạng vẫn chiếu. Trả về [{ id, src }] đã sẵn sàng */
+function useLocalVideos(list) {
+  const [ready, setReady] = useState([])
+  const key = list.map((v) => v.url).join('|')
+  useEffect(() => {
+    let alive = true
+    const made = []
+    ;(async () => {
+      let cache = null
+      try { cache = await caches.open(VCACHE) } catch { /* không có Cache Storage: phát thẳng từ mạng */ }
+      const out = []
+      for (const v of list) {
+        let src = v.url
+        if (cache) {
+          try {
+            let res = await cache.match(v.url)
+            if (!res) {
+              const r = await fetch(v.url, { mode: 'cors' })
+              if (r.ok) { await cache.put(v.url, r.clone()); res = r }
+            }
+            if (res) { src = URL.createObjectURL(await res.blob()); made.push(src) }
+          } catch { /* lỗi mạng: thử phát thẳng từ mạng */ }
+        }
+        if (!alive) return
+        out.push({ id: v.id || v.url, src })
+        setReady([...out])
+      }
+      // Dọn video đã bỏ khỏi danh sách
+      if (cache) for (const req of await cache.keys()) if (!list.some((v) => v.url === req.url)) cache.delete(req).catch(() => {})
+    })()
+    return () => { alive = false; made.forEach((u) => URL.revokeObjectURL(u)) }
+  }, [key])
+  return ready
+}
+
+/** Chiếu lần lượt các video, hết thì quay lại từ đầu */
+function VideoLoop({ videos, sound }) {
+  const [i, setI] = useState(0)
+  const [muted, setMuted] = useState(!sound)
+  const v = videos[i % videos.length]
+  useEffect(() => { setMuted(!sound) }, [sound])
+  // Có tiếng: trình duyệt chỉ cho phát tiếng sau khi đã chạm vào màn hình -> chạm 1 lần là bật tiếng
+  useEffect(() => {
+    if (!sound) return
+    const on = () => { setMuted(false); const el = document.querySelector('.cd-video'); if (el) { el.muted = false; el.play().catch(() => {}) } }
+    window.addEventListener('pointerdown', on)
+    return () => window.removeEventListener('pointerdown', on)
+  }, [sound])
+  if (!v) return null
+  const next = () => setI((x) => (x + 1) % videos.length)
+  return html`<video class="cd-video" key=${v.id + (videos.length === 1 ? '' : ':' + i)} src=${v.src} autoplay playsinline
+    muted=${muted} loop=${videos.length === 1} onEnded=${next} onError=${next}
+    onPlay=${(e) => { if (!muted) e.target.muted = false }}
+    ref=${(el) => { if (el && el.paused) el.play().catch(() => { if (!el.muted) { el.muted = true; setMuted(true); el.play().catch(() => {}) } }) }} />`
+}
 
 export function CustomerDisplay() {
   const [wid, setWid] = useState(currentWarehouseId())
@@ -16,6 +92,9 @@ export function CustomerDisplay() {
   const [online, setOnline] = useState(true)
   const [showPick, setShowPick] = useState(false)
   const whs = (app.locations?.warehouses || []).filter((w) => w.active !== false)
+  const dcfg = useDisplayConfig()
+  const videoList = dcfg?.on === false ? [] : (dcfg?.videos || []).filter((v) => v && v.on !== false && v.url)
+  const videos = useLocalVideos(videoList)
 
   // Cài như app riêng: đổi manifest sang bản "Màn hình khách" (mở thẳng trang này, toàn màn hình)
   useEffect(() => {
@@ -82,6 +161,8 @@ export function CustomerDisplay() {
   } else if (mode === 'paid') {
     body = html`<div class="cd-idle"><div class="cd-check">✓</div><div class="cd-thanks">Cảm ơn quý khách!</div>
       ${Number(p.amount) > 0 && html`<div class="cd-sub">Đã thanh toán ${vnd(p.amount)}</div>`}<div class="cd-sub">Hẹn gặp lại 💖</div></div>`
+  } else if (videos.length) {
+    body = html`<${VideoLoop} videos=${videos} sound=${!!dcfg?.sound} />`
   } else {
     body = html`<div class="cd-idle"><img class="cd-logo" src="logo.webp" alt="" /><div class="cd-thanks">${storeName}</div>
       <div class="cd-sub">Kính chào quý khách 💖</div></div>`

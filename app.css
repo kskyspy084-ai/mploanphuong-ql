@@ -818,3 +818,5 @@ body.cd-body { background: #fff; }
   .cd-qr { grid-area: qr; width: min(78vmin, 640px); }
   .cd-title { grid-area: title; align-self: end; } .cd-amount { grid-area: amount; } .cd-bank { grid-area: bank; } .cd-content { grid-area: content; } .cd-hint { grid-area: hint; align-self: start; }
 }
+.cd-video { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
+.cd:has(.cd-video) .cd-foot { opacity: .35; }
