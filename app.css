@@ -788,3 +788,33 @@ button.mi-link { background: none; border: 0; box-shadow: none; color: var(--pri
 .rc-day.in { background: var(--pri-soft); color: var(--pri-text); border-radius: 0; }
 .rc-day.end { background: var(--pri); color: #fff; border-radius: 8px; font-weight: 700; }
 @media (max-width: 600px) { .rc-months .rc-month:first-child { display: none; } }
+
+/* ---------- Màn hình khách (#/man-hinh-khach): toàn màn hình, chữ to, nền trắng ---------- */
+body.cd-body { background: #fff; }
+.cd { position: fixed; inset: 0; background: #fff; display: flex; align-items: center; justify-content: center; padding: 3vmin; user-select: none; z-index: 50; }
+.cd-qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 1.6vmin; text-align: center; max-width: 96vw; }
+.cd-title { font-size: clamp(20px, 4vmin, 40px); font-weight: 700; color: #b51e59; }
+.cd-qr { width: min(62vmin, 520px); aspect-ratio: 1; background: #fff; border: 2px solid #f3c4d6; border-radius: 18px; padding: 1vmin; }
+.cd-qr svg { width: 100%; height: 100%; display: block; }
+.cd-amount { font-size: clamp(32px, 8vmin, 84px); font-weight: 800; color: #25232a; line-height: 1.1; }
+.cd-bank { font-size: clamp(16px, 3.2vmin, 30px); }
+.cd-owner { font-size: .8em; color: #666; text-transform: uppercase; }
+.cd-content { font-size: clamp(15px, 2.8vmin, 26px); }
+.cd-hint { font-size: clamp(13px, 2.2vmin, 20px); color: #777; }
+.cd-idle { display: flex; flex-direction: column; align-items: center; gap: 2vmin; text-align: center; }
+.cd-logo { width: min(48vmin, 380px); height: auto; }
+.cd-thanks { font-size: clamp(28px, 6vmin, 64px); font-weight: 800; color: #b51e59; }
+.cd-sub { font-size: clamp(16px, 3.2vmin, 30px); color: #555; }
+.cd-check { width: 22vmin; height: 22vmin; border-radius: 50%; background: #16a34a; color: #fff; font-size: 14vmin; line-height: 22vmin; font-weight: 800; }
+.cd-foot { position: fixed; right: 12px; bottom: 10px; display: flex; gap: 8px; align-items: center; font-size: 13px; color: #aaa; }
+.cd-dot { width: 8px; height: 8px; border-radius: 50%; background: #e11d48; }
+.cd-dot.on { background: #16a34a; }
+.cd-gear { background: transparent; color: #aaa; border: 1px solid #eee; padding: 2px 8px; border-radius: 8px; font-size: 14px; }
+.cd-pick { position: fixed; right: 12px; bottom: 44px; background: #fff; border: 1px solid #eee; border-radius: 12px; padding: 8px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 6px 20px #0002; }
+.cd-pick button { background: #fff; color: #333; border: 1px solid #eee; }
+.cd-pick button.on { background: var(--pri); color: #fff; }
+@media (orientation: landscape) and (min-width: 900px) {
+  .cd-qr-wrap { display: grid; grid-template-columns: auto auto; grid-template-areas: "qr title" "qr amount" "qr bank" "qr content" "qr hint"; column-gap: 5vmin; align-items: center; text-align: left; }
+  .cd-qr { grid-area: qr; width: min(78vmin, 640px); }
+  .cd-title { grid-area: title; align-self: end; } .cd-amount { grid-area: amount; } .cd-bank { grid-area: bank; } .cd-content { grid-area: content; } .cd-hint { grid-area: hint; align-self: start; }
+}

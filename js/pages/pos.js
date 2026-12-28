@@ -509,11 +509,17 @@ export function Pos({ params = [] }) {
         if (!okBank) toast('Hóa đơn đã lưu nhưng chưa ghi được tài khoản nhận. Máy chủ cần chạy server/tai_khoan_nhan_ck.sql; có thể chọn lại trong chi tiết đơn hàng.', true)
       }
       setPaidId(id)
+      if (method === 'Chuyển khoản') showOnDisplay({ kind: 'paid', amount: onDebt ? prepaid : total })
       if (draft) { await rpc('pos_draft_delete', { p_id: draft.id }).catch(() => {}); loadDrafts() }   // đơn tạm đã hoàn thành
       resetCart()
       setMtab('pick')
       loadLive()
     }
+  }
+  /** Màn hình khách (#/man-hinh-khach trên máy riêng): hiện mã QR / "Cảm ơn". Máy chủ chưa chạy server/man_hinh_khach.sql thì bỏ qua */
+  function showOnDisplay(p) {
+    const wid = currentWarehouseId()
+    if (wid) rpc('qr_display_set', { p_warehouse_id: wid, p: { ...p, at: Date.now() } }).catch(() => {})
   }
   function resetCart() {
     try { localStorage.removeItem(cartStorageKey) } catch { /* storage can be unavailable in private mode */ }
@@ -734,7 +740,7 @@ export function Pos({ params = [] }) {
             <input value=${ckNote} maxLength="25" placeholder=${CK_NOTE} onInput=${(e) => saveCkNote(e.target.value)} />
             ${cleanContent(content) !== content.trim() && html`<span class="small muted">Trong mã QR sẽ là: <b>${cleanContent(content)}</b> (ngân hàng chỉ nhận chữ không dấu)</span>`}</label>
           <button type="button" class="soft" disabled=${!bankBin(b)} title=${bankBin(b) ? '' : 'Chưa nhận ra mã ngân hàng này'}
-            onClick=${() => setBankQr({ bank: b, amount: amt, content })}>📲 Mã QR chuyển khoản${amt > 0 ? ' ' + vnd(amt) : ''}</button>`
+            onClick=${() => { setBankQr({ bank: b, amount: amt, content }); showOnDisplay({ kind: 'qr', bank: { bank: b.bank, number: b.number, name: b.name || '' }, amount: amt, content }) }}>📲 Mã QR chuyển khoản${amt > 0 ? ' ' + vnd(amt) : ''}</button>`
         })()}
       </div>` : html`<div class="small muted">Chưa khai báo tài khoản nhận chuyển khoản (Cài đặt › Tài khoản ngân hàng).</div>`)}
       ${customer && html`<label class="row small" style="gap:8px;cursor:pointer"><input type="checkbox" checked=${onDebt} onChange=${(e) => { setOnDebt(e.target.checked); setPrepaid(0) }} />
