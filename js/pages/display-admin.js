@@ -1,6 +1,14 @@
 // Quản lý MÀN HÌNH KHÁCH: video quảng cáo chiếu lúc chưa có khách thanh toán (tải lên kho "display-media"),
 // bật / tắt, thứ tự phát, có tiếng hay không. Màn hình khách tự cập nhật trong khoảng 30 giây.
-import { html, useState, sb, app, saveSetting, toast, attempt, isAdmin } from '../lib.js'
+import { html, useState, useEffect, sb, rpc, app, saveSetting, toast, attempt, isAdmin, fmtDateTime } from '../lib.js'
+
+/** Mã file Google Drive từ link chia sẻ (…/file/d/<mã>/view, …open?id=<mã>, hoặc chỉ mã) */
+const driveId = (s) => {
+  const t = String(s || '').trim()
+  const m = t.match(/\/d\/([A-Za-z0-9_-]{20,})/) || t.match(/[?&]id=([A-Za-z0-9_-]{20,})/) || t.match(/^([A-Za-z0-9_-]{20,})$/)
+  return m ? m[1] : null
+}
+const driveUrl = (id, key) => `https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(key)}`
 
 const BUCKET = 'display-media'
 const MAX_MB = 50
@@ -10,6 +18,8 @@ const mb = (n) => (Number(n || 0) / 1048576).toFixed(1) + ' MB'
 export function DisplayAdmin() {
   const [cfg, setCfg] = useState(cfgOf)
   const [busy, setBusy] = useState('')
+  const [driveLink, setDriveLink] = useState('')
+  const [driveKey, setDriveKey] = useState(() => cfgOf().drive_key || '')
   if (!isAdmin()) return html`<div class="card">Chỉ quản trị viên quản lý màn hình khách.</div>`
   const link = location.origin + location.pathname + '#/man-hinh-khach'
 
@@ -40,6 +50,37 @@ export function DisplayAdmin() {
     setBusy('')
     if (next !== cfg) await save(next, 'Đã tải video lên. Màn hình khách sẽ tự tải về và chiếu.')
   }
+  /** Thêm video từ Google Drive: kiểm tra file qua Google Drive API (tên, dung lượng), máy ở quầy tự tải về */
+  async function addDrive() {
+    const key = driveKey.trim()
+    if (!key) { toast('Nhập khóa API Google Drive trước (xem hướng dẫn bên dưới).', true); return }
+    const links = driveLink.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
+    if (!links.length) { toast('Dán link chia sẻ video Google Drive vào ô', true); return }
+    let next = { ...cfg, drive_key: key }
+    for (const l of links) {
+      const id = driveId(l)
+      if (!id) { toast(`Không đọc được mã file trong link: ${l.slice(0, 60)}`, true); continue }
+      if (next.videos.some((v) => v.fileId === id)) { toast('Video này đã có trong danh sách', true); continue }
+      setBusy('Đang kiểm tra video trên Google Drive…')
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=name,size,mimeType&supportsAllDrives=true&key=${encodeURIComponent(key)}`).catch(() => null)
+      const j = r ? await r.json().catch(() => ({})) : {}
+      setBusy('')
+      if (!r || !r.ok) {
+        const m = j?.error?.message || ''
+        toast(!r ? 'Không kết nối được Google Drive' : r.status === 404 ? 'Không thấy file: hãy chia sẻ video ở chế độ "Bất kỳ ai có đường liên kết" (Người xem).'
+          : /API key|not valid|disabled|has not been used/i.test(m) ? 'Khóa API Google Drive chưa đúng, hoặc chưa bật "Google Drive API" trong Google Cloud.' : 'Google Drive báo lỗi: ' + m, true)
+        continue
+      }
+      if (j.mimeType && !/^video\//.test(j.mimeType)) { toast(`"${j.name}" không phải file video`, true); continue }
+      next = { ...next, videos: [...next.videos, { id: 'gd-' + id, source: 'drive', fileId: id, url: driveUrl(id, key), name: j.name || id, size: Number(j.size) || 0, on: true }] }
+    }
+    if (next.videos.length !== cfg.videos.length || next.drive_key !== cfg.drive_key) {
+      // Đổi khóa API: cập nhật đường dẫn các video Drive cũ (máy ở quầy không phải tải lại, vì lưu theo mã video)
+      next = { ...next, videos: next.videos.map((v) => (v.source === 'drive' ? { ...v, url: driveUrl(v.fileId, key) } : v)) }
+      await save(next, 'Đã thêm video Google Drive. Máy ở quầy sẽ tự tải về rồi chiếu.')
+      setDriveLink('')
+    }
+  }
   const setVideo = (id, patch) => save({ ...cfg, videos: cfg.videos.map((v) => (v.id === id ? { ...v, ...patch } : v)) })
   function move(i, d) {
     const list = [...cfg.videos]; const j = i + d
@@ -49,7 +90,7 @@ export function DisplayAdmin() {
   }
   async function remove(v) {
     if (!confirm(`Xóa video "${v.name}"? Màn hình khách sẽ thôi chiếu video này.`)) return
-    if (v.path) await sb.storage.from(BUCKET).remove([v.path]).catch(() => {})
+    if (v.path && v.source !== 'drive') await sb.storage.from(BUCKET).remove([v.path]).catch(() => {})   // video Drive: chỉ bỏ khỏi danh sách, file trên Drive giữ nguyên
     save({ ...cfg, videos: cfg.videos.filter((x) => x.id !== v.id) }, 'Đã xóa video')
   }
   const playing = cfg.videos.filter((v) => v.on)
@@ -72,6 +113,23 @@ export function DisplayAdmin() {
       <div class="small muted">${playing.length ? `Đang chiếu lần lượt ${playing.length} video, hết thì quay lại từ đầu.` : 'Chưa có video nào đang bật: màn hình khách hiện logo cửa hàng.'}</div>
     </div>
 
+    <${DisplayControl} />
+
+    <div class="card col">
+      <h2 style="margin:0">Thêm video từ Google Drive</h2>
+      <div class="small muted">Video để trên Google Drive của bạn (không tốn kho web, không giới hạn 50 MB). Máy ở quầy tự tải về máy rồi chiếu từ máy.</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <input class="grow" style="min-width:240px" placeholder="Dán link chia sẻ video Google Drive (nhiều link: cách nhau bằng dấu cách)" value=${driveLink} onInput=${(e) => setDriveLink(e.target.value)} />
+        <button disabled=${!!busy} onClick=${addDrive}>➕ Thêm</button></div>
+      <details><summary class="small">Khóa API Google Drive ${cfg.drive_key ? '✓ đã có' : '(cần nhập 1 lần)'}</summary>
+        <div class="col" style="gap:6px;margin-top:6px">
+          <input placeholder="AIza…" value=${driveKey} onInput=${(e) => setDriveKey(e.target.value)} />
+          <div class="small muted">Lấy miễn phí 1 lần: vào <b>console.cloud.google.com</b> › tạo dự án › "APIs &amp; Services" › bật <b>Google Drive API</b> ›
+            "Credentials" › <b>Create credentials › API key</b>. Nên giới hạn khóa: chỉ "Google Drive API" và chỉ trang <b>${location.host}</b>.
+            Mỗi video trên Drive: bấm Chia sẻ › "Bất kỳ ai có đường liên kết" › Người xem, rồi chép link dán vào ô trên.</div>
+        </div></details>
+    </div>
+
     <div class="card col">
       <div class="row"><h2 class="grow" style="margin:0">Video quảng cáo</h2>
         <label class=${'btn' + (busy ? ' disabled' : '')} style=${busy ? 'pointer-events:none;opacity:.5' : ''}>⬆️ Tải video lên
@@ -81,7 +139,7 @@ export function DisplayAdmin() {
       ${!cfg.videos.length && html`<div class="muted">Chưa có video nào.</div>`}
       ${cfg.videos.map((v, i) => html`<div class="row" style="gap:12px;align-items:center;border-top:1px solid var(--line);padding-top:10px;flex-wrap:wrap">
         <video src=${v.url} muted preload="metadata" controls style="width:200px;max-width:100%;border-radius:10px;background:#000"></video>
-        <div class="grow" style="min-width:160px"><b>${i + 1}. ${v.name}</b><div class="small muted">${mb(v.size)}</div>
+        <div class="grow" style="min-width:160px"><b>${i + 1}. ${v.name}</b><div class="small muted">${v.source === 'drive' ? '🟢 Google Drive' : '☁️ Kho web'} • ${mb(v.size)}</div>
           <label class="row small" style="gap:6px;margin-top:6px;cursor:pointer"><input type="checkbox" style="width:18px;height:18px" checked=${v.on} onChange=${(e) => setVideo(v.id, { on: e.target.checked })} /> Đang chiếu</label></div>
         <div class="row" style="gap:6px">
           <button class="ghost sm" disabled=${i === 0} onClick=${() => move(i, -1)} title="Lên trước">↑</button>
@@ -89,5 +147,64 @@ export function DisplayAdmin() {
           <button class="ghost sm" onClick=${() => remove(v)}>Xóa</button></div>
       </div>`)}
     </div>
+  </div>`
+}
+
+/** Điều khiển máy ở quầy từ xa: xem đang chiếu gì, đã tải video chưa; dừng / phát / chuyển video / tiếng */
+function DisplayControl() {
+  const whs = (app.locations?.warehouses || []).filter((w) => w.active !== false)
+  const [wid, setWid] = useState(() => whs.find((w) => w.is_default)?.id || whs[0]?.id || null)
+  const [row, setRow] = useState(null)
+  const [missing, setMissing] = useState(false)
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!wid) return
+    let alive = true
+    const load = async () => {
+      const { data, error } = await sb.from('display_state').select('*').eq('warehouse_id', wid).maybeSingle()
+      if (!alive) return
+      if (error) { setMissing(/display_state|does not exist|schema cache/i.test(error.message || '')); return }
+      setMissing(false); setRow(data || null)
+    }
+    load()
+    const ch = sb.channel('display-admin-' + wid)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'display_state', filter: `warehouse_id=eq.${wid}` }, (e) => { if (e.new) setRow(e.new) })
+      .subscribe()
+    const t = setInterval(load, 10000), t2 = setInterval(() => tick((n) => n + 1), 5000)
+    return () => { alive = false; clearInterval(t); clearInterval(t2); sb.removeChannel(ch) }
+  }, [wid])
+  const st = row?.status || null
+  const online = row?.status_at && Date.now() - Number(row.status_at) < 60000
+  const last = row?.command || {}
+  async function send(action, extra = {}) {
+    const cmd = { paused: !!last.paused, muted: typeof last.muted === 'boolean' ? last.muted : (st ? !!st.muted : true), ...extra, action, at: Date.now() }
+    await attempt(() => rpc('display_command', { p_warehouse_id: wid, p: cmd }))
+    setRow((r) => ({ ...(r || {}), command: cmd, command_at: cmd.at }))
+  }
+  const paused = st ? !!st.paused : !!last.paused
+  const muted = st ? !!st.muted : (typeof last.muted === 'boolean' ? last.muted : true)
+  const loading = (st?.videos || []).filter((v) => v.state === 'loading' || v.state === 'wait')
+  const errors = (st?.videos || []).filter((v) => v.state === 'error')
+  return html`<div class="card col">
+    <div class="row" style="gap:8px;flex-wrap:wrap"><h2 class="grow" style="margin:0">Điều khiển máy ở quầy</h2>
+      ${whs.length > 1 && html`<select style="width:auto" value=${wid || ''} onChange=${(e) => setWid(Number(e.target.value))}>${whs.map((w) => html`<option value=${w.id}>🏪 ${w.name}</option>`)}</select>`}</div>
+    ${missing ? html`<div class="alert warn small">Máy chủ chưa có phần điều khiển: chạy <b>server/dieu_khien_man_hinh_khach.sql</b> trên Supabase.</div>` : html`
+    <div class="small">${online ? html`<span class="ok">● Máy đang chạy</span>` : html`<span class="bad">● Không thấy máy</span>`}
+      ${row?.status_at ? html` <span class="muted">• báo lúc ${fmtDateTime(row.status_at)}</span>` : html` <span class="muted">• chưa có máy nào mở màn hình khách của kho này</span>`}</div>
+    ${st && html`<div>${st.mode === 'qr' ? '📲 Đang hiện mã QR cho khách' : st.mode === 'paid' ? '✓ Đang hiện "Cảm ơn"'
+      : st.playlist?.length ? html`${paused ? '⏸ Đang dừng' : '▶️ Đang chiếu'}: <b>${st.name}</b> <span class="muted">(${(st.index || 0) + 1}/${st.playlist.length})</span>${muted ? ' 🔇' : ' 🔊'}`
+      : '🖼️ Đang hiện logo (chưa có video sẵn sàng)'}</div>`}
+    ${st?.needTouch && html`<div class="small warn">Máy cần được chạm vào màn hình 1 lần thì mới phát được tiếng.</div>`}
+    ${loading.length > 0 && html`<div class="small muted">Đang tải về máy: ${loading.map((v) => `${v.name}${v.pct ? ' ' + v.pct + '%' : ''}`).join(', ')}</div>`}
+    ${errors.length > 0 && html`<div class="small bad">Không tải được: ${errors.map((v) => `${v.name} (${v.error || 'lỗi'})`).join('; ')}</div>`}
+    <div class="row" style="gap:6px;flex-wrap:wrap">
+      <button class="ghost" disabled=${!wid} onClick=${() => send('prev')} title="Video trước">⏮ Trước</button>
+      ${paused ? html`<button disabled=${!wid} onClick=${() => send('play', { paused: false })}>▶️ Phát</button>`
+        : html`<button disabled=${!wid} onClick=${() => send('pause', { paused: true })}>⏸ Dừng</button>`}
+      <button class="ghost" disabled=${!wid} onClick=${() => send('next')} title="Video sau">Sau ⏭</button>
+      <button class="ghost" disabled=${!wid} onClick=${() => send(muted ? 'unmute' : 'mute', { muted: !muted })}>${muted ? '🔊 Bật tiếng' : '🔇 Tắt tiếng'}</button>
+      <button class="ghost" disabled=${!wid} onClick=${() => confirm('Tải lại trang trên máy ở quầy?') && send('reload')} title="Tải lại trang màn hình khách (khi vừa cập nhật web)">⟳ Tải lại máy</button>
+    </div>
+    ${st?.playlist?.length > 1 && html`<div class="chips">${st.playlist.map((n, i) => html`<button type="button" class=${'chip' + (i === st.index ? ' on' : '')} onClick=${() => send('goto', { index: i, paused: false })}>${i + 1}. ${n}</button>`)}</div>`}`}
   </div>`
 }

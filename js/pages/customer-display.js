@@ -29,60 +29,85 @@ function useDisplayConfig() {
   return cfg
 }
 
-/** Tải video về lưu trong máy (Cache Storage) một lần, phát từ máy: mất mạng vẫn chiếu. Trả về [{ id, src }] đã sẵn sàng */
+/** Khóa lưu video trong máy: theo id video (không theo đường dẫn — link Drive có thể đổi khóa API) */
+const cacheKey = (v) => location.origin + '/__man-hinh-khach-video/' + encodeURIComponent(v.id || v.url)
+
+/**
+ * Tải video về lưu trong máy (Cache Storage) một lần, rồi phát từ máy: mất mạng vẫn chiếu.
+ * Nguồn: kho Supabase hoặc Google Drive (qua Google Drive API, file chia sẻ "Bất kỳ ai có đường liên kết").
+ * Trả về { ready: [{ id, src, name }], states: { [id]: { state: 'ok' | 'loading' | 'error', pct, error } } }
+ */
 function useLocalVideos(list) {
   const [ready, setReady] = useState([])
-  const key = list.map((v) => v.url).join('|')
+  const [states, setStates] = useState({})
+  const key = list.map((v) => (v.id || v.url) + '@' + v.url).join('|')
   useEffect(() => {
     let alive = true
     const made = []
+    const put = (id, st) => alive && setStates((o) => ({ ...o, [id]: st }))
     ;(async () => {
       let cache = null
       try { cache = await caches.open(VCACHE) } catch { /* không có Cache Storage: phát thẳng từ mạng */ }
       const out = []
       for (const v of list) {
-        let src = v.url
-        if (cache) {
-          try {
-            let res = await cache.match(v.url)
-            if (!res) {
-              const r = await fetch(v.url, { mode: 'cors' })
-              if (r.ok) { await cache.put(v.url, r.clone()); res = r }
+        const id = v.id || v.url
+        let src = null
+        try {
+          let res = cache ? await cache.match(cacheKey(v)) : null
+          if (!res) {
+            put(id, { state: 'loading', pct: 0 })
+            const r = await fetch(v.url, { mode: 'cors' })
+            if (!r.ok) {
+              const j = await r.json().catch(() => null)
+              throw new Error(j?.error?.message || ('lỗi ' + r.status))
             }
-            if (res) { src = URL.createObjectURL(await res.blob()); made.push(src) }
-          } catch { /* lỗi mạng: thử phát thẳng từ mạng */ }
+            // Đọc dần để biết đã tải bao nhiêu %
+            const total = Number(r.headers.get('content-length')) || Number(v.size) || 0
+            const reader = r.body.getReader(); const parts = []; let got = 0, lastPct = -1
+            for (;;) {
+              const { done, value } = await reader.read()
+              if (done) break
+              parts.push(value); got += value.length
+              const pct = total ? Math.min(99, Math.floor(got * 100 / total)) : 0
+              if (pct !== lastPct && pct % 5 === 0) { lastPct = pct; put(id, { state: 'loading', pct }) }
+              if (!alive) return
+            }
+            const blob = new Blob(parts, { type: r.headers.get('content-type') || 'video/mp4' })
+            res = new Response(blob, { headers: { 'content-type': blob.type } })
+            if (cache) await cache.put(cacheKey(v), res.clone()).catch(() => {})
+          }
+          src = URL.createObjectURL(await res.blob()); made.push(src)
+          put(id, { state: 'ok', pct: 100 })
+        } catch (e) {
+          put(id, { state: 'error', error: String(e.message || e).slice(0, 160) })
+          // Video trên kho Supabase: vẫn thử phát thẳng từ mạng
+          if (!v.source || v.source === 'supabase') src = v.url
         }
         if (!alive) return
-        out.push({ id: v.id || v.url, src })
-        setReady([...out])
+        if (src) { out.push({ id, src, name: v.name || '' }); setReady([...out]) }
       }
       // Dọn video đã bỏ khỏi danh sách
-      if (cache) for (const req of await cache.keys()) if (!list.some((v) => v.url === req.url)) cache.delete(req).catch(() => {})
+      if (cache) {
+        const keep = new Set(list.map(cacheKey))
+        for (const req of await cache.keys()) if (!keep.has(req.url)) cache.delete(req).catch(() => {})
+      }
     })()
     return () => { alive = false; made.forEach((u) => URL.revokeObjectURL(u)) }
   }, [key])
-  return ready
+  return { ready, states }
 }
 
-/** Chiếu lần lượt các video, hết thì quay lại từ đầu */
-function VideoLoop({ videos, sound }) {
-  const [i, setI] = useState(0)
-  const [muted, setMuted] = useState(!sound)
-  const v = videos[i % videos.length]
-  useEffect(() => { setMuted(!sound) }, [sound])
-  // Có tiếng: trình duyệt chỉ cho phát tiếng sau khi đã chạm vào màn hình -> chạm 1 lần là bật tiếng
-  useEffect(() => {
-    if (!sound) return
-    const on = () => { setMuted(false); const el = document.querySelector('.cd-video'); if (el) { el.muted = false; el.play().catch(() => {}) } }
-    window.addEventListener('pointerdown', on)
-    return () => window.removeEventListener('pointerdown', on)
-  }, [sound])
-  if (!v) return null
-  const next = () => setI((x) => (x + 1) % videos.length)
-  return html`<video class="cd-video" key=${v.id + (videos.length === 1 ? '' : ':' + i)} src=${v.src} autoplay playsinline
-    muted=${muted} loop=${videos.length === 1} onEnded=${next} onError=${next}
-    onPlay=${(e) => { if (!muted) e.target.muted = false }}
-    ref=${(el) => { if (el && el.paused) el.play().catch(() => { if (!el.muted) { el.muted = true; setMuted(true); el.play().catch(() => {}) } }) }} />`
+/** Phát 1 video (điều khiển từ ngoài: đang phát video nào, dừng, tắt tiếng); hết video thì báo onEnded */
+function VideoPlayer({ video, paused, muted, single, onEnded, onMuteBlocked }) {
+  if (!video) return null
+  return html`<video class="cd-video" key=${video.id} src=${video.src} autoplay playsinline
+    muted=${muted} loop=${single} onEnded=${onEnded} onError=${onEnded}
+    ref=${(el) => {
+      if (!el) return
+      el.muted = muted
+      if (paused) { if (!el.paused) el.pause(); return }
+      if (el.paused) el.play().catch(() => { if (!el.muted) { el.muted = true; onMuteBlocked?.(); el.play().catch(() => {}) } })
+    }} />`
 }
 
 export function CustomerDisplay() {
@@ -94,7 +119,14 @@ export function CustomerDisplay() {
   const whs = (app.locations?.warehouses || []).filter((w) => w.active !== false)
   const dcfg = useDisplayConfig()
   const videoList = dcfg?.on === false ? [] : (dcfg?.videos || []).filter((v) => v && v.on !== false && v.url)
-  const videos = useLocalVideos(videoList)
+  const { ready: videos, states: vstates } = useLocalVideos(videoList)
+  // Điều khiển phát từ web quản lý (bảng display_state): video đang phát, dừng, tiếng
+  const [vi, setVi] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const [muteCmd, setMuteCmd] = useState(null)          // null = theo cài đặt "Phát có tiếng"
+  const [touched, setTouched] = useState(false)          // đã chạm màn hình: trình duyệt cho phát tiếng
+  const [startAt] = useState(Date.now())
+  const lastCmd = useState({ at: 0 })[0]
 
   // Cài như app riêng: đổi manifest sang bản "Màn hình khách" (mở thẳng trang này, toàn màn hình)
   useEffect(() => {
@@ -137,6 +169,40 @@ export function CustomerDisplay() {
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
 
+  // Nhận lệnh điều khiển (realtime + hỏi lại mỗi 15 giây)
+  useEffect(() => {
+    if (!wid) return
+    let alive = true
+    const apply = (r) => {
+      const c = r?.command
+      const at = Number(r?.command_at || c?.at || 0)
+      if (!c || at <= lastCmd.at) return
+      lastCmd.at = at
+      if (typeof c.paused === 'boolean') setPaused(c.paused)
+      if (typeof c.muted === 'boolean') setMuteCmd(c.muted)
+      if (at < startAt) return                       // lệnh cũ (trước khi mở trang): chỉ giữ trạng thái dừng / tiếng
+      if (c.action === 'next') setVi((x) => x + 1)
+      else if (c.action === 'prev') setVi((x) => Math.max(0, x - 1))
+      else if (c.action === 'goto' && Number.isInteger(c.index)) setVi(c.index)
+      else if (c.action === 'reload') setTimeout(() => location.reload(), 300)
+    }
+    const load = async () => {
+      const { data, error } = await sb.from('display_state').select('command,command_at').eq('warehouse_id', wid).maybeSingle()
+      if (alive && !error) apply(data)
+    }
+    load()
+    const ch = sb.channel('display-state-' + wid)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'display_state', filter: `warehouse_id=eq.${wid}` }, (e) => { if (e.new) apply(e.new) })
+      .subscribe()
+    const t = setInterval(load, 15000)
+    return () => { alive = false; clearInterval(t); sb.removeChannel(ch) }
+  }, [wid])
+  useEffect(() => {
+    const on = () => setTouched(true)
+    window.addEventListener('pointerdown', on, { once: true })
+    return () => window.removeEventListener('pointerdown', on)
+  }, [])
+
   const p = row?.payload || null
   const age = p?.at ? now - Number(p.at) : Infinity
   // Chỉ hiện mã QR vào ĐÚNG tài khoản ngân hàng đã khai báo ở Cài đặt (phòng mã giả)
@@ -144,6 +210,25 @@ export function CustomerDisplay() {
   const mode = p?.kind === 'qr' && bank && age < QR_TTL ? 'qr' : p?.kind === 'paid' && age < PAID_TTL ? 'paid' : 'idle'
   const storeName = app.settings.store_info?.name || 'MỸ PHẨM LOAN PHƯƠNG'
   const fullscreen = () => { try { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.() } catch { /* bỏ qua */ } }
+
+  const [muteBlocked, setMuteBlocked] = useState(false)
+  const wantSound = muteCmd != null ? !muteCmd : !!dcfg?.sound
+  const muted = !wantSound || (muteBlocked && !touched)
+  const cur = videos.length ? videos[vi % videos.length] : null
+
+  // Báo tình trạng về web quản lý: khi đổi trạng thái và mỗi 20 giây (để web biết máy còn chạy)
+  const statusSig = JSON.stringify([mode, cur?.id, paused, muted, videos.length, vstates])
+  useEffect(() => {
+    if (!wid) return
+    const send = () => sb.rpc('display_report', { p_warehouse_id: wid, p: {
+      mode, paused, muted, index: videos.length ? vi % videos.length : null, name: cur?.name || '',
+      playlist: videos.map((v) => v.name), needTouch: wantSound && muteBlocked && !touched,
+      videos: videoList.map((v) => ({ id: v.id || v.url, name: v.name, ...(vstates[v.id || v.url] || { state: 'wait' }) })), at: Date.now()
+    } }).then(() => {}, () => {})
+    send()
+    const t = setInterval(send, 20000)
+    return () => clearInterval(t)
+  }, [wid, statusSig])
 
   let body
   if (mode === 'qr') {
@@ -162,7 +247,8 @@ export function CustomerDisplay() {
     body = html`<div class="cd-idle"><div class="cd-check">✓</div><div class="cd-thanks">Cảm ơn quý khách!</div>
       ${Number(p.amount) > 0 && html`<div class="cd-sub">Đã thanh toán ${vnd(p.amount)}</div>`}<div class="cd-sub">Hẹn gặp lại 💖</div></div>`
   } else if (videos.length) {
-    body = html`<${VideoLoop} videos=${videos} sound=${!!dcfg?.sound} />`
+    body = html`<${VideoPlayer} video=${videos[vi % videos.length]} paused=${paused} muted=${muted} single=${videos.length === 1}
+      onEnded=${() => setVi((x) => x + 1)} onMuteBlocked=${() => setMuteBlocked(true)} />`
   } else {
     body = html`<div class="cd-idle"><img class="cd-logo" src="logo.webp" alt="" /><div class="cd-thanks">${storeName}</div>
       <div class="cd-sub">Kính chào quý khách 💖</div></div>`
