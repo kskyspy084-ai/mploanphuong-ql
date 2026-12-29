@@ -60,6 +60,18 @@ export function QuickPhoto({ params = [] }) {
   const [busy, setBusy] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [product, setProduct] = useState(null)       // sản phẩm đang thêm ảnh
+  const [detail, setDetail] = useState(null)          // { C, id }: khung chi tiết sản phẩm đang mở
+  async function openDetail() {
+    if (!product) return
+    try { const M = await import('./products.js'); setDetail({ C: M.ProductDetailPopup, id: product.id }) }
+    catch (e) { toast('Chưa mở được chi tiết sản phẩm: ' + (e.message || e), true) }
+  }
+  /** Sửa sản phẩm trong khung chi tiết xong: lấy lại tên / giá / mã mới */
+  async function refreshProduct() {
+    if (!product) return
+    const r = await q(sb.from('products').select('*').eq('id', product.id)).catch(() => null)
+    if (r?.[0]) setProduct((o) => (o && o.id === r[0].id ? { ...o, ...r[0] } : o))
+  }
   const [choices, setChoices] = useState(null)       // nhiều sản phẩm trùng mã
   const [creating, setCreating] = useState(null)     // mở form thêm sản phẩm với mã này
   const [cats, setCats] = useState([])
@@ -227,7 +239,7 @@ export function QuickPhoto({ params = [] }) {
         ? html`<img src=${product.image_url} alt=${product.name} />`
         : html`<div class="qp-empty"><span>📷</span>Chưa có ảnh</div>`}
         ${uploading && html`<div class="qp-wait">Đang tải ảnh lên…</div>`}</div>
-      <div><div style="font-weight:800;font-size:17px">${displayName(product)}</div>
+      <div><button type="button" class="qp-name" title="Xem chi tiết sản phẩm" onClick=${openDetail}>${displayName(product)} <span aria-hidden="true">›</span></button>
         <div class="muted small">${product.sku}${product.barcode && product.barcode !== product.sku ? ' · ' + product.barcode : ''} · ${vnd(product.sale_price)}${product.active ? '' : ' · ngừng bán'}</div></div>
       ${allowed ? html`<div class="qp-acts">
         ${camBtn}
@@ -239,6 +251,7 @@ export function QuickPhoto({ params = [] }) {
         <span class="grow"></span><button class="soft" disabled=${uploading} onClick=${next}>Quét mã tiếp →</button></div>
     </div>`}
 
+    ${detail && html`<${detail.C} id=${detail.id} onClose=${() => setDetail(null)} onChanged=${refreshProduct} />`}
     ${done.length > 0 && html`<div class="col" style="gap:6px"><b>Đã thêm ảnh trong lần này (${done.length})</b>
       <div class="qp-done">${done.map((p) => html`<button type="button" key=${p.id} title=${displayName(p)} onClick=${() => setProduct(p)}><${ProductImg} p=${p} size=${64} /></button>`)}</div></div>`}
 
