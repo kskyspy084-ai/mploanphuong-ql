@@ -16,12 +16,43 @@ import { useCatalog } from '../catalog.js'
    iPhone:
    - chỉ mở loa trong sự kiện chạm XONG (touchend / click), không nhận pointerdown, và phải phát thử 1 âm thanh câm lúc đó;
    - mặc định Web Audio bị tắt khi gạt nút im lặng -> xin kiểu "playback" (iOS 17+) để vẫn kêu như máy quét;
-   - loa có thể bị "interrupted" sau khi mở camera / có cuộc gọi -> tự bật lại trước mỗi tiếng tít. */
+   - mở / tắt camera làm iPhone cấu hình lại loa: Web Audio hay bị "interrupted" và không tự chạy lại được khi không có cú chạm
+     (lúc quét xong không có cú chạm nào) -> mất tiếng. Nên có 2 đường phát:
+       1) Web Audio (nhanh, chính), được giữ "thức" bằng một nguồn âm câm chạy liên tục trong lúc mở camera;
+       2) thẻ <audio> phát tệp tít dựng sẵn, đã được "mở khóa" ở lần chạm đầu: iPhone cho thẻ này phát lại không cần chạm,
+          dùng khi Web Audio chưa chạy.
+   - quét xong thì kêu TRƯỚC rồi mới tắt camera (tắt camera ngay lúc kêu làm mất tiếng tít). */
 let audioCtx = null
 let unlocked = false
+let keepAlive = null           // nguồn âm câm giữ loa luôn chạy trong lúc mở camera
+const FREQ = 2400, DUR = 0.11
+// Tệp WAV tiếng tít (giống hệt tiếng Web Audio) cho đường phát dự phòng
+function beepWavUrl() {
+  const rate = 22050, n = Math.round(rate * (DUR + 0.01)), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf)
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)) }
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true)
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * 2, true)
+  for (let i = 0; i < n; i++) {
+    const t = i / rate, env = Math.min(1, t / 0.005, Math.max(0, (DUR - t) / 0.025))
+    v.setInt16(44 + i * 2, (Math.sin(2 * Math.PI * FREQ * t) >= 0 ? 1 : -1) * env * 0.35 * 32767, true)
+  }
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))
+}
+let beepEl = null, elUnlocked = false
+function unlockEl() {
+  try {
+    if (!beepEl) { beepEl = new Audio(beepWavUrl()); beepEl.preload = 'auto'; beepEl.setAttribute('playsinline', '') }
+    if (elUnlocked) return
+    beepEl.muted = true
+    const p = beepEl.play()
+    if (p) p.then(() => { beepEl.pause(); beepEl.currentTime = 0; beepEl.muted = false; elUnlocked = true }, () => { beepEl.muted = false })
+  } catch { /* bỏ qua */ }
+}
 function unlockAudio() {
   try {
     try { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback' } catch { /* iOS cũ */ }
+    // Loa hỏng hẳn (bị đóng) thì tạo lại trong cú chạm này
+    if (audioCtx && audioCtx.state === 'closed') { audioCtx = null; unlocked = false; keepAlive = null }
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)()
     if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {})
     if (!unlocked) {   // phát 1 mẫu âm thanh câm ngay trong lúc chạm để iPhone cho phép phát về sau
@@ -30,15 +61,48 @@ function unlockAudio() {
       unlocked = true
     }
   } catch { /* trình duyệt không hỗ trợ âm thanh */ }
+  unlockEl()
 }
-for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) window.addEventListener(ev, unlockAudio, { passive: true, capture: true })
+for (const ev of ['touchend', 'click', 'keydown', 'pointerdown']) window.addEventListener(ev, unlockAudio, { passive: true, capture: true })
 document.addEventListener('visibilitychange', () => { if (!document.hidden && audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {}) })
+
+/** Gọi khi mở camera quét: giữ loa chạy liên tục bằng một âm câm (iPhone không tự ngắt loa giữa chừng) */
+let holders = 0                 // số máy quét đang mở (mở lại / thử lại có thể chồng lên nhau một chút)
+export function holdAudio(on) {
+  holders = Math.max(0, holders + (on ? 1 : -1))
+  try {
+    if (on) {
+      unlockAudio()
+      if (!audioCtx || keepAlive) return
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain()
+      g.gain.value = 0.00001; o.frequency.value = 40
+      o.connect(g).connect(audioCtx.destination); o.start()
+      keepAlive = o
+    } else if (!holders && keepAlive) { try { keepAlive.stop() } catch { /* bỏ qua */ } keepAlive = null }
+  } catch { /* bỏ qua */ }
+}
+/** Camera vừa mở xong (iPhone hay làm loa "interrupted" lúc này): thử bật lại loa */
+export function wakeAudio() { try { if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {}) } catch { /* bỏ qua */ } }
+
+function playEl() {
+  try {
+    if (!beepEl) return false
+    beepEl.currentTime = 0
+    const p = beepEl.play()
+    if (p) p.catch(() => {})
+    return true
+  } catch { return false }
+}
 export function beep() {
   try {
     unlockAudio()
-    if (!audioCtx) return
-    if (audioCtx.state !== 'running') { audioCtx.resume().then(playTone, () => {}); return }
-    playTone()
+    if (audioCtx && audioCtx.state === 'running') playTone()
+    else {
+      // Web Audio đang bị iPhone tạm ngắt: phát bằng thẻ <audio>, đồng thời thử bật lại Web Audio cho lần sau
+      const ok = elUnlocked && playEl()
+      if (audioCtx) audioCtx.resume().then(() => { if (!ok) playTone() }, () => { if (!ok) playEl() })
+      else if (!ok) playEl()
+    }
   } catch { /* bỏ qua */ }
   try { navigator.vibrate?.(40) } catch { /* bỏ qua */ }
 }
@@ -46,13 +110,13 @@ function playTone() {
   try {
     const t = audioCtx.currentTime
     const osc = audioCtx.createOscillator(), gain = audioCtx.createGain()
-    osc.type = 'square'; osc.frequency.value = 2400
+    osc.type = 'square'; osc.frequency.value = FREQ
     gain.gain.setValueAtTime(0.0001, t)
     gain.gain.exponentialRampToValueAtTime(0.18, t + 0.005)
     gain.gain.setValueAtTime(0.18, t + 0.085)
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11)
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + DUR)
     osc.connect(gain).connect(audioCtx.destination)
-    osc.start(t); osc.stop(t + 0.12)
+    osc.start(t); osc.stop(t + DUR + 0.01)
   } catch { /* bỏ qua */ }
 }
 
@@ -941,11 +1005,17 @@ export function CameraScanner({ onClose, onDetected, voucherOnly = false, title 
     let stream = null
     let timer = null
     let lastCode = '', lastAt = 0
+    holdAudio(true)
+    // Tắt camera chậm lại một nhịp (vừa kêu tít xong mà tắt ngay thì iPhone nuốt mất tiếng)
     const stop = () => {
       active = false
       if (timer != null) clearTimeout(timer)
-      stream?.getTracks().forEach((track) => track.stop())
-      if (videoRef.current) videoRef.current.srcObject = null
+      const s = stream, v = videoRef.current
+      setTimeout(() => {
+        s?.getTracks().forEach((track) => track.stop())
+        if (v && v.srcObject === s) v.srcObject = null
+        holdAudio(false)
+      }, 300)
     }
     async function start() {
       setError('')
@@ -997,6 +1067,7 @@ export function CameraScanner({ onClose, onDetected, voucherOnly = false, title 
         } catch { /* trình duyệt không cho điều khiển camera: vẫn quét bình thường */ }
         videoRef.current.srcObject = stream
         await videoRef.current.play()
+        wakeAudio()
         if (!active) return
         setStatus('Đưa mã vạch hoặc mã QR vào giữa khung hình, cách khoảng 15–25 cm cho nét')
         const scan = async () => {
@@ -1012,8 +1083,9 @@ export function CameraScanner({ onClose, onDetected, voucherOnly = false, title 
                 timer = setTimeout(scan, 400)
                 return
               }
-              stop()
+              // Kêu trước, tắt camera sau một nhịp: tắt camera đúng lúc kêu làm iPhone nuốt mất tiếng tít
               beep()
+              stop()
               onDetectedRef.current?.(code)
               return
             }
