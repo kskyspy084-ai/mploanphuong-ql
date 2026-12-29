@@ -1,0 +1,125 @@
+/* ======================================================================
+   Giao diện "Kính hồng" cho web quản lý: nền hồng loang, thanh bên hồng,
+   thẻ kính mờ, nút nổi khối, thẻ số liệu nghiêng 3D, hiện lần lượt,
+   thanh dưới điện thoại có gò viền phát sáng trượt theo mục đang chọn.
+   Chỉ có hiệu lực khi <html data-ui="kinh">; mỗi máy tự chọn (nút "Giao diện").
+   ====================================================================== */
+:root[data-ui="kinh"] {
+  --bg: #fdeef4; --card: rgba(255,255,255,.82); --text: #3a2430; --muted: #7a5a67; --line: rgba(214,51,108,.13);
+  --radius: 18px;
+  --kinh-blur: blur(18px) saturate(1.6);
+  --kinh-shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 10px 28px rgba(170,30,80,.09);
+  background:
+    radial-gradient(34% 30% at 8% 6%, rgba(255,175,204,.7), transparent 70%),
+    radial-gradient(30% 28% at 96% 18%, rgba(255,205,178,.6), transparent 70%),
+    radial-gradient(36% 32% at 30% 92%, rgba(247,143,179,.4), transparent 70%),
+    radial-gradient(32% 30% at 90% 90%, rgba(196,181,253,.4), transparent 70%),
+    linear-gradient(160deg, #fff4f8, #fde3ec) fixed;
+  background-attachment: fixed;
+}
+:root[data-ui="kinh"] body { background: transparent; }
+
+/* Thanh bên: dải hồng đậm, mục đang chọn là viên trắng nổi */
+:root[data-ui="kinh"] .side {
+  background: linear-gradient(170deg, #e64980, #d6336c 55%, #b8245a); border-right: 0; color: #fff;
+  box-shadow: inset -1px 0 0 rgba(255,255,255,.25), 8px 0 30px rgba(170,30,80,.18);
+}
+:root[data-ui="kinh"] .side .brand-version, :root[data-ui="kinh"] .side .muted { color: rgba(255,255,255,.78); }
+:root[data-ui="kinh"] .nav a { color: rgba(255,255,255,.92); transition: background .25s, transform .25s cubic-bezier(.22,1,.36,1); }
+:root[data-ui="kinh"] .nav a:hover { background: rgba(255,255,255,.14); transform: translateX(3px); }
+:root[data-ui="kinh"] .nav a.active { background: #fff; color: #a61e4d; box-shadow: inset 0 -2px 0 rgba(214,51,108,.12), 0 6px 14px rgba(110,20,50,.22); }
+:root[data-ui="kinh"] .side .me { border-top-color: rgba(255,255,255,.25); }
+:root[data-ui="kinh"] .side .thumb { background: radial-gradient(circle at 32% 26%, rgba(255,255,255,.6) 0 12%, rgba(255,255,255,.2) 45%, rgba(0,0,0,.12)); color: #fff; }
+:root[data-ui="kinh"] .side button.ghost { color: #fff; border-color: rgba(255,255,255,.4); }
+
+/* Kính mờ cho thẻ, ô nhập, hộp thoại */
+:root[data-ui="kinh"] .card {
+  /* Không dùng backdrop-filter ở thẻ: nó làm hộp thoại (position: fixed) mở bên trong thẻ bị nhốt trong thẻ, không bấm được */
+  background: linear-gradient(160deg, rgba(255,255,255,.9), rgba(255,255,255,.72));
+  border: 1px solid rgba(255,255,255,.85); box-shadow: var(--kinh-shadow);
+}
+:root[data-ui="kinh"] .card.hero { background: linear-gradient(135deg, #d6336c, #f06595); border: 0; box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 14px 30px rgba(214,51,108,.3); }
+:root[data-ui="kinh"] :is(input, select, textarea) { background: rgba(255,255,255,.78); border-color: rgba(214,51,108,.16); border-radius: 12px; }
+:root[data-ui="kinh"] .modal-bg { -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); background: rgba(58,20,40,.3); }
+:root[data-ui="kinh"] .modal { background: rgba(255,255,255,.86); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid rgba(255,255,255,.9); border-radius: 22px; box-shadow: inset 0 1px 0 #fff, 0 24px 60px rgba(110,20,50,.25); }
+:root[data-ui="kinh"] .chip { background: rgba(255,255,255,.7); border-color: rgba(255,255,255,.9); }
+:root[data-ui="kinh"] .chip.on { background: linear-gradient(135deg, #d6336c, #f06595); color: #fff; border-color: transparent; }
+:root[data-ui="kinh"] th { border-bottom-color: rgba(214,51,108,.15); }
+
+/* Nút nổi khối: gờ dày, rê thì nhấc lên, bấm thì lún xuống */
+:root[data-ui="kinh"] :is(button:not([class]), button.big, button.danger, .btn) {
+  background-image: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,0));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 4px 0 var(--edge, #9c1c4a), 0 8px 16px rgba(170,30,80,.25);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+:root[data-ui="kinh"] button.danger { --edge: #8f1d1d; }
+:root[data-ui="kinh"] :is(button:not([class]), button.big, button.danger, .btn):hover:not(:disabled) { transform: translateY(-1px); }
+:root[data-ui="kinh"] :is(button:not([class]), button.big, button.danger, .btn):active:not(:disabled) {
+  transform: translateY(3px); box-shadow: 0 1px 0 var(--edge, #9c1c4a), 0 3px 8px rgba(170,30,80,.2);
+}
+:root[data-ui="kinh"] button.soft { background: rgba(255,255,255,.75); box-shadow: inset 0 1px 0 #fff, 0 3px 0 #ecc0cf; }
+
+/* Thẻ số liệu (Tổng quan) nghiêng 3D khi rê chuột */
+:root[data-ui="kinh"] .card.stat { transition: transform .45s cubic-bezier(.22,1,.36,1), box-shadow .45s cubic-bezier(.22,1,.36,1); }
+@media (hover: hover) {
+  :root[data-ui="kinh"] .card.stat:hover { transform: perspective(900px) rotateX(8deg) rotateY(-8deg) translateY(-6px);
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.95), 14px 26px 36px rgba(170,30,80,.22); }
+  :root[data-ui="kinh"] .card.stat.hero:hover { box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 14px 26px 36px rgba(214,51,108,.4); }
+}
+
+/* Hiện lần lượt khi mở trang */
+@keyframes kinh-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+:root[data-ui="kinh"] .main > * > :is(.card, .grid, .row, h1, h2) { animation: kinh-in .5s cubic-bezier(.22,1,.36,1) both; }
+:root[data-ui="kinh"] .main > * > :nth-child(2) { animation-delay: .06s; }
+:root[data-ui="kinh"] .main > * > :nth-child(3) { animation-delay: .12s; }
+:root[data-ui="kinh"] .main > * > :nth-child(4) { animation-delay: .18s; }
+:root[data-ui="kinh"] .main > * > :nth-child(n+5) { animation-delay: .24s; }
+:root[data-ui="kinh"] .grid > .card.stat { animation: kinh-in .5s cubic-bezier(.22,1,.36,1) both; }
+:root[data-ui="kinh"] .grid > .card.stat:nth-child(2) { animation-delay: .3s; }
+:root[data-ui="kinh"] .grid > .card.stat:nth-child(3) { animation-delay: .38s; }
+:root[data-ui="kinh"] .grid > .card.stat:nth-child(4) { animation-delay: .46s; }
+
+/* Nút chọn giao diện (thanh bên và menu Thêm) */
+.ui-pick { width: 100%; margin-top: 8px; }
+
+/* ---------- Điện thoại ---------- */
+.mn-bump { display: none; }
+@media (max-width: 860px) {
+  :root[data-ui="kinh"] .mobile-top { background: rgba(255,244,248,.62); -webkit-backdrop-filter: var(--kinh-blur); backdrop-filter: var(--kinh-blur); border-bottom-color: rgba(255,255,255,.8); }
+  :root[data-ui="kinh"] .layout { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+  :root[data-ui="kinh"] .mobile-menu { background: rgba(255,255,255,.86); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); border-color: rgba(255,255,255,.9); }
+  :root[data-ui="kinh"] .mobile-scan-fab { bottom: calc(94px + env(safe-area-inset-bottom));
+    background: linear-gradient(150deg, #f06595, #d6336c); box-shadow: inset 0 2px 0 rgba(255,255,255,.35), 0 5px 0 #9c1c4a, 0 12px 22px rgba(170,30,80,.35); }
+  :root[data-ui="kinh"] .mobile-scan-fab:active { transform: translateY(4px); box-shadow: 0 1px 0 #9c1c4a; }
+
+  /* Thanh dưới: kính tối, gò viền phát sáng trượt êm theo mục đang chọn */
+  :root[data-ui="kinh"] .mobile-nav {
+    left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); height: 64px; padding: 0 5px; gap: 0;
+    background: rgba(48,26,38,.84); -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+    border: 0; border-radius: 22px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 12px 30px rgba(60,10,35,.35);
+  }
+  :root[data-ui="kinh"] .mn-bump { display: block; position: absolute; inset: 0 5px; pointer-events: none; }
+  :root[data-ui="kinh"] .mn-bump svg {
+    position: absolute; bottom: 0; width: 2000px; height: 64px; margin-left: -1000px; overflow: visible;
+    left: calc((var(--i) + .5) * 100% / var(--n)); transition: left .75s cubic-bezier(.22,1,.36,1);
+    filter: drop-shadow(0 0 4px rgba(110,235,214,.75));
+  }
+  :root[data-ui="kinh"] :is(.mobile-nav a, .mobile-more-button) {
+    position: relative; z-index: 1; min-height: 64px; color: #cfc6bc; background: transparent; border-radius: 0; gap: 3px; padding-top: 6px;
+    transition: color .45s ease;
+  }
+  :root[data-ui="kinh"] :is(.mobile-nav a.active, .mobile-more-button.active) { background: transparent; color: #fff; }
+  :root[data-ui="kinh"] .mobile-icon { transition: transform .75s cubic-bezier(.22,1,.36,1); }
+  :root[data-ui="kinh"] :is(.mobile-nav a.active, .mobile-more-button.active) .mobile-icon { transform: translateY(-1px) scale(1.08); }
+  :root[data-ui="kinh"] :is(.mobile-nav a, .mobile-more-button) .mobile-icon::after {
+    content: ""; display: block; width: 4px; height: 4px; margin: 2px auto -2px; border-radius: 50%;
+    background: #7ff3df; box-shadow: 0 0 6px #5eead4; opacity: 0; transition: opacity .4s;
+  }
+  :root[data-ui="kinh"] :is(.mobile-nav a.active, .mobile-more-button.active) .mobile-icon::after { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="kinh"] * { animation: none !important; }
+  :root[data-ui="kinh"] :is(.card.stat, .nav a, .mn-bump svg, .mobile-icon, button) { transition: none !important; }
+}

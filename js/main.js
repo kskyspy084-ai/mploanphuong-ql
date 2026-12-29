@@ -25,7 +25,7 @@ function lazy(file, name) {
 const preloadPages = () => ['pos', 'orders', 'products', 'customers'].forEach((f) => ROUTES.find((r) => r[0] === f)?.[4].preload?.().catch(() => {}))
 
 // Tăng số phiên bản mỗi lần cập nhật web quản lý.
-const APP_VERSION = '1.2.8'
+const APP_VERSION = '1.3.0'
 
 const CustomerDisplay = lazy('customer-display', 'CustomerDisplay')   // #/man-hinh-khach: màn hình khách (máy riêng, toàn màn hình)
 const ROUTES = [
@@ -194,11 +194,35 @@ function InstallButton() {
   return html`<button class="ghost sm install-btn" title="Cài như ứng dụng: mở toàn màn hình, không thanh địa chỉ" onClick=${install}>📲 Cài app</button>`
 }
 
+// Giao diện web quản lý (mỗi máy tự chọn): 'co-dien' (mặc định) hoặc 'kinh' (Kính hồng, xem kinh.css)
+const UI_KEY = 'ql-giao-dien'
+const readUi = () => { try { return localStorage.getItem(UI_KEY) === 'kinh' ? 'kinh' : 'co-dien' } catch { return 'co-dien' } }
+function applyUi(v) {
+  if (v === 'kinh') document.documentElement.dataset.ui = 'kinh'; else delete document.documentElement.dataset.ui
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', v === 'kinh' ? '#fdeef4' : '#faf6f8')
+}
+applyUi(readUi())
+function UiPick() {
+  const [ui, setUi] = useState(readUi)
+  const next = ui === 'kinh' ? 'co-dien' : 'kinh'
+  const go = () => { try { localStorage.setItem(UI_KEY, next) } catch { /* bỏ qua */ } applyUi(next); setUi(next); toast(next === 'kinh' ? 'Đã đổi sang giao diện Kính hồng' : 'Đã đổi về giao diện Cổ điển') }
+  return html`<button class="ghost sm ui-pick" title="Đổi giao diện trên máy này" onClick=${go}>🎨 Giao diện: ${ui === 'kinh' ? 'Kính hồng' : 'Cổ điển'}</button>`
+}
+// Gò viền phát sáng của thanh dưới (giao diện Kính hồng): vẽ một lần quanh tâm 1000, CSS trượt nó tới mục đang chọn
+const BUMP = 'L 954 61.5 C 964 61.5 969 44 972 32.5 C 974.4 23 980 6 1000 6 C 1020 6 1025.6 23 1028 32.5 C 1031 44 1036 61.5 1046 61.5'
+const MnBump = ({ i, n }) => html`<span class="mn-bump" aria-hidden="true" style=${'--i:' + i + ';--n:' + n}><svg viewBox="0 0 2000 64">
+  <defs><linearGradient id="mn-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16" /><stop offset=".55" stop-color="#bff5ec" stop-opacity=".07" /><stop offset="1" stop-color="#5eead4" stop-opacity="0" /></linearGradient></defs>
+  <path d=${'M 954 61.5 ' + BUMP + ' Z'} fill="url(#mn-fill)" />
+  <path d=${'M 0 61.5 ' + BUMP + ' L 2000 61.5'} fill="none" stroke="#6eebd6" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+</svg></span>`
+
 function Layout() {
   const hash = useHash()
   const [page, ...params] = hash.split('/')
   // #/pos/scan (nút quét mã) và #/pos dùng CHUNG một trang Bán hàng: đổi qua lại không tạo lại trang, nên hàng vừa quét vào đúng giỏ
   const [moreOpen, setMoreOpen] = useState(false)
+  // Đang mở "Tất cả chức năng" mà bấm sang mục khác ở thanh dưới (Bán hàng, Sản phẩm…): tự đóng menu, khỏi phải bấm Đóng
+  useEffect(() => { setMoreOpen(false) }, [hash])
   // r[3]: false = mọi nhân viên, true = chỉ quản trị viên, chuỗi = cần quyền đó
   const routes = ROUTES.filter((r) => !r[3] || (r[3] === true ? isAdmin() : can(r[3])))
   const route = routes.find((r) => r[0] === page) || routes[0]
@@ -221,6 +245,7 @@ function Layout() {
         <div class="row"><div class="thumb" style="width:34px;height:34px;aspect-ratio:auto;font-size:13px;border-radius:50%">${initials(app.user.full_name)}</div>
           <div><div class="bold">${app.user.full_name}</div><div class="muted small">${app.user.role === 'ADMIN' ? 'Quản trị' : 'Nhân viên'}</div></div></div>
         <button class="ghost sm" style="margin-top:10px;width:100%" onClick=${signOut}>Đăng xuất</button>
+        <${UiPick} />
       </div>
     </aside>
     <header class="mobile-top"><div class="mobile-brand"><span class="logo logo-fx"><img src="logo-nho.png" alt="" /><phao-hoa nho></phao-hoa></span><div><div class="bold">${app.settings.store_info?.name || 'MỸ PHẨM LOAN PHƯƠNG'}</div><div class="small muted">${app.user.full_name}</div></div></div><div class="row" style="gap:6px;flex-wrap:nowrap"><a class="mobile-chat" href="#/chat" aria-label="Tin nhắn khách">💬${chatUnread > 0 && html`<b class="nav-badge">${chatUnread}</b>`}</a><${InstallButton} /><button class="ghost sm" onClick=${signOut}>Thoát</button></div></header>
@@ -230,13 +255,15 @@ function Layout() {
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M7 9v6m3-6v6m3-6v6m3-6v6" /></svg>
     </button>
     <nav class="mobile-nav" aria-label="Điều hướng chính">
-      ${mobileRoutes.map((r) => html`<a href=${'#/' + r[0]} class=${page === r[0] ? 'active' : ''} aria-current=${page === r[0] ? 'page' : null}>
+      <${MnBump} n=${mobileRoutes.length + 1} i=${moreOpen || !mobileRoutes.some((r) => r[0] === page) ? mobileRoutes.length : mobileRoutes.findIndex((r) => r[0] === page)} />
+      ${mobileRoutes.map((r) => html`<a href=${'#/' + r[0]} class=${page === r[0] ? 'active' : ''} aria-current=${page === r[0] ? 'page' : null} onClick=${() => setMoreOpen(false)}>
         <span class="mobile-icon">${r[2]}</span><span>${r[0] === 'customers' ? 'Khách' : r[1]}</span></a>`)}
       <button class=${'mobile-more-button' + (moreOpen || !mobileRoutes.some((r) => r[0] === page) ? ' active' : '')} aria-expanded=${moreOpen} onClick=${() => setMoreOpen((x) => !x)}><span class="mobile-icon">☰</span><span>Thêm</span></button>
     </nav>
     ${moreOpen && html`<div class="mobile-menu-shade" onClick=${() => setMoreOpen(false)}>
       <div class="mobile-menu" onClick=${(e) => e.stopPropagation()}>
         <div class="row"><b class="grow">Tất cả chức năng</b><button class="ghost sm" onClick=${() => setMoreOpen(false)}>Đóng</button></div>
+        <${UiPick} />
         <div class="mobile-menu-grid">${routes.map((r) => html`<a href=${'#/' + r[0]} class=${page === r[0] ? 'active' : ''} onClick=${() => setMoreOpen(false)}><span>${r[2]}</span><small>${r[1]}</small>${dot(r)}</a>`)}</div>
       </div>
     </div>`}
