@@ -278,8 +278,8 @@ export function ShutdownCard() {
   }
   return html`<div class="card col"><h2 style="margin:0">🖥️ Tắt máy tính</h2>
     <div class="small muted">Tắt chính máy tính đang mở web này (sau 30 giây, hủy được). Mỗi máy cần cài 1 lần:
-      tải <a href="tai/cai-nut-tat-may.cmd" download>cai-nut-tat-may.cmd</a>, bấm đúp để chạy (Windows có thể cảnh báo "Windows protected your PC": bấm <b>More info › Run anyway</b>).
-      Lần đầu bấm nút, trình duyệt hỏi mở <b>shutdown.exe</b>: tick "Luôn cho phép" rồi bấm Mở. Muốn gỡ: <a href="tai/go-nut-tat-may.cmd" download>go-nut-tat-may.cmd</a>.</div>
+      tải <a href="tai/cai-nut-tat-may.cmd" download="cai-nut-tat-may.cmd">cai-nut-tat-may.cmd</a>, bấm đúp để chạy (Windows có thể cảnh báo "Windows protected your PC": bấm <b>More info › Run anyway</b>).
+      Lần đầu bấm nút, trình duyệt hỏi mở <b>shutdown.exe</b>: tick "Luôn cho phép" rồi bấm Mở. Muốn gỡ: <a href="tai/go-nut-tat-may.cmd" download="go-nut-tat-may.cmd">go-nut-tat-may.cmd</a>.</div>
     ${!win && html`<div class="small bad">Chỉ dùng được trên máy tính Windows.</div>`}
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <button class="danger" disabled=${!win} onClick=${off}>⏻ Tắt máy tính này</button>

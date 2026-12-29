@@ -1,6 +1,6 @@
 // Hóa đơn: xem, in khổ 80mm (máy in nhiệt / Lưu PDF), gửi nội dung
 import { html, useState, useAsync, q, rpc, sb, can, vnd, num, fmtDateTime, app, Modal, Loading, pointMoney, toast, isAdmin } from './lib.js'
-import { isAndroid, savedPrinter, printRows } from './printer.js'
+import { canDirect, isAndroid, savedPrinter, printRows } from './printer.js'
 
 function mergeLines(items) {
   const map = new Map()
@@ -126,9 +126,10 @@ export function BillModal({ orderId, justPaid, onClose }) {
     } catch (e) { setCopy(''); toast(e.message || 'Không thể tạo bản sao lưu', true) }
   }
 
-  // Điện thoại Android đã cài máy in: in thẳng qua Wi-Fi. Còn lại: hộp thoại in của trình duyệt.
-  const printer = isAndroid() ? savedPrinter() : null
-  const print = () => printer ? printRows(billRows(data.order, data.items), printer).catch((e) => toast(e.message || 'Không in được', true)) : printBill()
+  // Android / máy tính đã cài máy in: in thẳng qua mạng (app LP Máy in / Cầu nối máy in). Còn lại: hộp thoại in của trình duyệt.
+  // Máy tính mà cầu nối chưa chạy thì báo lỗi rồi mở hộp thoại in của trình duyệt, để vẫn in được.
+  const printer = canDirect() ? savedPrinter() : null
+  const print = () => printer ? printRows(billRows(data.order, data.items), printer).catch((e) => { toast(e.message || 'Không in được', true); if (!isAndroid()) printBill() }) : printBill()
 
   async function share() {
     const text = billText(data.order, data.items)

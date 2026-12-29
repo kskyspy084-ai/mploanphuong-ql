@@ -150,7 +150,7 @@ export function RemotePcCard() {
     })}
     <div class="row" style="gap:8px;flex-wrap:wrap">
       <button class="soft" disabled=${busy || !!err} onClick=${add}>+ Thêm máy</button>
-      <a class="small" href="tai/go-tat-may-tu-xa.cmd" download style="align-self:center">Tải file gỡ chương trình</a>
+      <a class="small" href="tai/go-tat-may-tu-xa.cmd" download="go-tat-may-tu-xa.cmd" style="align-self:center">Tải file gỡ chương trình</a>
     </div>
   </div>`
 }
