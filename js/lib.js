@@ -493,6 +493,28 @@ export async function compressImage(file, { max = 1080, target = 200 * 1024 } = 
   const keepOriginal = /^image\/(jpeg|webp)$/.test(file.type) && file.size <= out.size && file.size <= target
   return keepOriginal ? file : out
 }
+/**
+ * Đọc tên sản phẩm + thương hiệu từ ảnh chụp vỏ hộp (Claude, qua Worker máy chủ ảnh: POST /ai-name).
+ * examples: vài tên sản phẩm có sẵn để AI viết theo kiểu shop; brands: thương hiệu shop đang bán.
+ * -> { name, brand, confidence: 'cao' | 'trung bình' | 'thấp', note }
+ */
+export async function aiReadName(file, { examples = [], brands = [] } = {}) {
+  if (!imageServer()) throw new Error('Chưa cấu hình máy chủ ảnh (Cài đặt › Máy chủ ảnh riêng Cloudflare R2), nên chưa đọc ảnh bằng AI được')
+  const img = await compressImage(file, { max: 1280, target: 450 * 1024 })
+  const b64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => bad(new Error('Không đọc được ảnh')); r.readAsDataURL(img) })
+  const { data } = await sb.auth.getSession()
+  const token = data.session?.access_token
+  if (!token) throw new Error('Phiên đăng nhập trên web đã hết. Hãy đăng xuất rồi đăng nhập lại')
+  let r
+  try {
+    r = await fetch(imageServer() + '/ai-name', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: b64, media: img.type || 'image/jpeg', examples, brands }) })
+  } catch { throw new Error('Không kết nối được máy chủ ảnh (kiểm tra mạng)') }
+  const j = await r.json().catch(() => ({}))
+  if (r.status === 404) throw new Error('Máy chủ ảnh chưa có chức năng đọc tên từ ảnh: cập nhật Worker lên bản 1.6.0 (file cloudflare-r2/worker.js)')
+  if (!r.ok) throw new Error(j.error || `Máy chủ ảnh báo lỗi (mã ${r.status})`)
+  return j
+}
 /** Ảnh gửi trong chat với khách: nén rồi lưu vào kho ảnh R2 -> đường dẫn ảnh */
 export async function uploadChatImage(file) {
   if (!imageServer()) throw new Error('Chưa cấu hình máy chủ ảnh (Cài đặt › Máy chủ ảnh riêng Cloudflare R2) nên chưa gửi ảnh được')

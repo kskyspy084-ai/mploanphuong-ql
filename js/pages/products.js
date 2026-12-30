@@ -1,6 +1,6 @@
 import { html, useState, useMemo, useAsync, useEffect, useRef, rpc, q, sb, vnd, num, fmtDate, fmtDateTime, dayStart, displayName, initials, isAdmin, can, attempt, toast,
   Modal, Field, MoneyInput, Loading, UNITS, app, DAY, Tag, dealKindLabel, dealRemaining, ProductImg, uploadProductImage,
-  catTree, catPath, matchCat, CategoryChips, CategorySelect, allRows, QrIcon, warehouseName, currentWarehouseId } from '../lib.js'
+  catTree, catPath, matchCat, CategoryChips, CategorySelect, allRows, QrIcon, warehouseName, currentWarehouseId, aiReadName } from '../lib.js'
 import { DealForm } from './deals.js'
 import { XlsxSheet } from '../xlsx.js'
 import { useProductSearch } from '../product-search.js'
@@ -271,6 +271,50 @@ export function Products() {
 }
 
 /** noOpeningStock: mở từ phiếu nhập kho -> không hỏi tồn ban đầu (số lượng nhập nằm trên phiếu) */
+// Nút đọc tên sản phẩm + thương hiệu từ ảnh chụp vỏ hộp (AI). Kết quả chỉ điền vào ô để người dùng xem, sửa rồi mới lưu.
+let nameHints = null       // tên mẫu + thương hiệu của shop, tải 1 lần mỗi lần mở web
+async function loadNameHints() {
+  if (nameHints) return nameHints
+  const [recent, brands] = await Promise.all([
+    q(sb.from('products').select('name,brand').eq('active', true).neq('brand', '').order('id', { ascending: false }).limit(15)).catch(() => []),
+    q(sb.from('products').select('brand').neq('brand', '').limit(5000)).catch(() => [])
+  ])
+  const count = new Map()
+  brands.forEach((r) => { const b = String(r.brand).trim(); if (b) count.set(b, (count.get(b) || 0) + 1) })
+  nameHints = { examples: recent.map((r) => r.name).filter(Boolean), brands: [...count.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 400) }
+  return nameHints
+}
+function NameFromPhoto({ image, onResult }) {
+  const [busy, setBusy] = useState(false)
+  const [res, setRes] = useState(null)
+  const [menu, setMenu] = useState(false)
+  const fileRef = useRef(null)
+  async function run(file) {
+    setMenu(false); setBusy(true); setRes(null)
+    try {
+      const r = await aiReadName(file, await loadNameHints())
+      if (!r.name) { toast('Không đọc được tên sản phẩm từ ảnh này. Chụp rõ mặt trước của vỏ hộp rồi thử lại.', true); return }
+      onResult(r); setRes(r)
+      toast(r.confidence === 'thấp' ? 'Đã điền tên, nhưng AI không chắc chắn: kiểm tra kỹ trước khi lưu' : 'Đã điền tên từ ảnh, kiểm tra rồi bấm Lưu')
+    } catch (e) { toast(e.message || 'Không đọc được ảnh', true) } finally { setBusy(false) }
+  }
+  async function useSaved() {
+    setMenu(false)
+    try { const r = await fetch(image); if (!r.ok) throw 0; await run(await r.blob()) } catch { toast('Không tải được ảnh sản phẩm', true) }
+  }
+  const pick = () => { if (image) setMenu((x) => !x); else fileRef.current?.click() }
+  return html`<span style="position:relative;flex:none">
+    <button type="button" class="ghost sm" style="height:100%;white-space:nowrap" disabled=${busy} title="Chụp vỏ hộp, AI tự đọc tên sản phẩm và thương hiệu" onClick=${pick}>${busy ? 'Đang đọc…' : '📷 Đọc từ ảnh'}</button>
+    <input ref=${fileRef} type="file" accept="image/*" capture="environment" hidden onChange=${(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) run(f) }} />
+    ${menu && html`<div class="card col" style="position:absolute;right:0;top:calc(100% + 4px);z-index:20;padding:8px;gap:6px;min-width:190px;box-shadow:0 8px 24px rgba(0,0,0,.15)">
+      <button type="button" class="soft sm" onClick=${() => { setMenu(false); fileRef.current?.click() }}>📷 Chụp / chọn ảnh khác</button>
+      <button type="button" class="ghost sm" onClick=${useSaved}>🖼️ Dùng ảnh sản phẩm</button></div>`}
+    ${res && (res.note || res.confidence !== 'cao') && html`<div class="small" style="position:absolute;right:0;top:calc(100% + 4px);z-index:19;width:min(320px,80vw);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;box-shadow:0 6px 18px rgba(0,0,0,.12)">
+      <b class=${res.confidence === 'thấp' ? 'bad' : 'warn'}>AI chắc chắn: ${res.confidence}</b>${res.note && html`<div class="muted">${res.note}</div>`}
+      <button type="button" class="ghost sm" style="margin-top:6px" onClick=${() => setRes(null)}>Đã xem</button></div>`}
+  </span>`
+}
+
 export function ProductForm({ initial, cats, existingUnits = [], onClose, onSaved, noOpeningStock = false }) {
   const [p, setP] = useState({ sku: '', name: '', brand: '', origin: '', category_id: null, variant: '', unit: 'Chai', barcode: '', cost_price: 0,
     sale_price: 0, min_stock: 3, track_expiry: true, description: '', active: true, image_url: '', ...initial })
@@ -341,7 +385,8 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
           setP((o) => ({ ...o, sku: v }))
         }}
         onScanned=${(code) => warnIfCodeUsed(code, p.id)} onGenerate=${genCode} /><//>
-      <${Field} label="Tên sản phẩm *"><input value=${p.name} onInput=${set('name')} /><//>
+      <${Field} label="Tên sản phẩm *"><div class="row" style="gap:6px;flex-wrap:nowrap"><input class="grow" value=${p.name} onInput=${set('name')} />
+        <${NameFromPhoto} image=${p.image_url} onResult=${(r) => setP((o) => ({ ...o, name: r.name || o.name, brand: r.brand && (!String(o.brand || '').trim() || r.replaceBrand) ? r.brand : o.brand }))} /></div><//>
       <${Field} label="Thương hiệu"><input value=${p.brand} onInput=${set('brand')} /><//>
       <${Field} label="Danh mục"><${CategorySelect} cats=${cats} value=${p.category_id} onChange=${(v) => setP((o) => ({ ...o, category_id: v }))} /><//>
       <${Field} label="Dung tích / màu"><input value=${p.variant} onInput=${set('variant')} /><//>
