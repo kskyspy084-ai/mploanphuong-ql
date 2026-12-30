@@ -495,10 +495,11 @@ export async function compressImage(file, { max = 1080, target = 200 * 1024 } = 
 }
 /**
  * Đọc tên sản phẩm + thương hiệu từ ảnh chụp vỏ hộp (Claude, qua Worker máy chủ ảnh: POST /ai-name).
- * examples: vài tên sản phẩm có sẵn để AI viết theo kiểu shop; brands: thương hiệu shop đang bán.
- * -> { name, brand, confidence: 'cao' | 'trung bình' | 'thấp', note }
+ * examples: vài tên sản phẩm có sẵn để AI viết theo kiểu shop; brands: thương hiệu shop đang bán;
+ * categories: [{ id, path }] danh mục của shop để AI chọn mục hợp nhất.
+ * -> { name, brand, category_id (null nếu không chọn được), confidence: 'cao' | 'trung bình' | 'thấp', note }
  */
-export async function aiReadName(file, { examples = [], brands = [] } = {}) {
+export async function aiReadName(file, { examples = [], brands = [], categories = [] } = {}) {
   if (!imageServer()) throw new Error('Chưa cấu hình máy chủ ảnh (Cài đặt › Máy chủ ảnh riêng Cloudflare R2), nên chưa đọc ảnh bằng AI được')
   const img = await compressImage(file, { max: 1280, target: 450 * 1024 })
   const b64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => bad(new Error('Không đọc được ảnh')); r.readAsDataURL(img) })
@@ -508,7 +509,7 @@ export async function aiReadName(file, { examples = [], brands = [] } = {}) {
   let r
   try {
     r = await fetch(imageServer() + '/ai-name', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: b64, media: img.type || 'image/jpeg', examples, brands }) })
+      body: JSON.stringify({ image: b64, media: img.type || 'image/jpeg', examples, brands, categories }) })
   } catch { throw new Error('Không kết nối được máy chủ ảnh (kiểm tra mạng)') }
   const j = await r.json().catch(() => ({}))
   if (r.status === 404) throw new Error('Máy chủ ảnh chưa có chức năng đọc tên từ ảnh: cập nhật Worker lên bản 1.6.0 (file cloudflare-r2/worker.js)')

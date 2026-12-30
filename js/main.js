@@ -25,7 +25,7 @@ function lazy(file, name) {
 const preloadPages = () => ['pos', 'orders', 'products', 'customers'].forEach((f) => ROUTES.find((r) => r[0] === f)?.[4].preload?.().catch(() => {}))
 
 // Tăng số phiên bản mỗi lần cập nhật web quản lý.
-const APP_VERSION = '1.3.3'
+const APP_VERSION = '1.3.4'
 
 const CustomerDisplay = lazy('customer-display', 'CustomerDisplay')   // #/man-hinh-khach: màn hình khách (máy riêng, toàn màn hình)
 const ROUTES = [

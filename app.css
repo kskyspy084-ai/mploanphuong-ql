@@ -840,3 +840,5 @@ body.cd-body { background: #fff; }
 .pd-lots { scroll-margin-top: 12px; }
 .pd-flash { animation: pdFlash 1.6s ease; border-radius: 8px; }
 @keyframes pdFlash { 0%, 60% { background: var(--pri-soft, #fde4ee); box-shadow: 0 0 0 6px var(--pri-soft, #fde4ee); } 100% { background: transparent; box-shadow: none; } }
+/* Form sản phẩm: 2 ô chung một ô lưới (dung tích + màu, giá bán + giá vốn), luôn nằm cùng một dòng kể cả trên điện thoại */
+.pf-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end; }

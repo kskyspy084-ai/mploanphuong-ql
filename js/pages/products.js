@@ -284,7 +284,7 @@ async function loadNameHints() {
   nameHints = { examples: recent.map((r) => r.name).filter(Boolean), brands: [...count.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]).slice(0, 400) }
   return nameHints
 }
-function NameFromPhoto({ image, onResult }) {
+function NameFromPhoto({ image, cats = [], onResult }) {
   const [busy, setBusy] = useState(false)
   const [res, setRes] = useState(null)
   const [menu, setMenu] = useState(false)
@@ -292,7 +292,9 @@ function NameFromPhoto({ image, onResult }) {
   async function run(file) {
     setMenu(false); setBusy(true); setRes(null)
     try {
-      const r = await aiReadName(file, await loadNameHints())
+      const tree = catTree(cats)
+      const categories = cats.filter((c) => c.name !== 'Sản phẩm khác').map((c) => ({ id: c.id, path: catPath(tree, c.id) }))
+      const r = await aiReadName(file, { ...(await loadNameHints()), categories })
       if (!r.name) { toast('Không đọc được tên sản phẩm từ ảnh này. Chụp rõ mặt trước của vỏ hộp rồi thử lại.', true); return }
       onResult(r); setRes(r)
       toast(r.confidence === 'thấp' ? 'Đã điền tên, nhưng AI không chắc chắn: kiểm tra kỹ trước khi lưu' : 'Đã điền tên từ ảnh, kiểm tra rồi bấm Lưu')
@@ -315,6 +317,17 @@ function NameFromPhoto({ image, onResult }) {
   </span>`
 }
 
+// Dung tích và màu lưu chung một cột "variant" (để web khách, hóa đơn... vẫn hiện như cũ): "50ml · Đỏ 01".
+// Giá trị cũ chỉ có một phần: có số + đơn vị đo (ml, g...) thì là dung tích, còn lại là màu.
+const VSEP = ' · '
+export function splitVariant(v) {
+  const parts = String(v || '').split(VSEP).map((x) => x.trim()).filter(Boolean)
+  if (parts.length >= 2) return [parts[0], parts.slice(1).join(VSEP)]
+  const one = parts[0] || ''
+  return /\d\s*(ml|l|g|gr|gram|kg|mg|oz|fl\.? ?oz|miếng|viên|gói|cái|ống|tờ)\b/i.test(one) ? [one, ''] : ['', one]
+}
+export const joinVariant = (cap, color) => [cap, color].map((x) => String(x || '').trim()).filter(Boolean).join(VSEP)
+
 export function ProductForm({ initial, cats, existingUnits = [], onClose, onSaved, noOpeningStock = false }) {
   const [p, setP] = useState({ sku: '', name: '', brand: '', origin: '', category_id: null, variant: '', unit: 'Chai', barcode: '', cost_price: 0,
     sale_price: 0, min_stock: 3, track_expiry: true, description: '', active: true, image_url: '', ...initial })
@@ -325,6 +338,8 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
     return rows
   })
   const baseUnit = units.find((u) => u.is_base)
+  const [vCap, setVCap] = useState(() => splitVariant(initial?.variant)[0])
+  const [vColor, setVColor] = useState(() => splitVariant(initial?.variant)[1])
   const [attributes, setAttributes] = useState(() => Array.isArray(initial.attributes) ? initial.attributes.map((a) => ({ name: a.name || '', value: a.value || '' })) : [])
   const [uploading, setUploading] = useState(false)
   const [shooting, setShooting] = useState(false)
@@ -351,7 +366,7 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
     if (!p.name.trim() || !p.sku.trim()) return toast('Vui lòng nhập tên và mã SKU', true)
     if (!(Number(units.find((u) => u.is_base)?.sale_price) > 0)) return toast('Giá bán của đơn vị gốc phải lớn hơn 0', true)
     const row = { sku: p.sku.trim().toUpperCase(), name: p.name.trim(), brand: p.brand.trim(), origin: p.origin.trim(),
-      category_id: p.category_id ? Number(p.category_id) : null, variant: p.variant.trim(), unit: (units.find((u) => u.is_base)?.unit_name || p.unit).trim(), barcode: (units.find((u) => u.is_base)?.barcode || p.barcode).trim(),
+      category_id: p.category_id ? Number(p.category_id) : null, variant: joinVariant(vCap, vColor), unit: (units.find((u) => u.is_base)?.unit_name || p.unit).trim(), barcode: (units.find((u) => u.is_base)?.barcode || p.barcode).trim(),
       cost_price: Number(units.find((u) => u.is_base)?.cost_price ?? p.cost_price), sale_price: Number(units.find((u) => u.is_base)?.sale_price ?? p.sale_price), min_stock: Number(p.min_stock) || 0, track_expiry: p.track_expiry,
       attributes: attributes.filter((a) => a.name.trim() && a.value.trim()).map((a) => ({ name: a.name.trim(), value: a.value.trim() })),
       description: p.description, active: p.active, image_url: (p.image_url || '').trim() }
@@ -377,6 +392,11 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
   // Tạo mã vạch mới: tránh cả các mã đang nhập trong form (chưa lưu)
   const genCode = () => nextStoreBarcode([p.sku, p.barcode, ...units.flatMap((u) => [u.sku, u.barcode])].map((x) => String(x || '').trim()).filter(Boolean))
   return html`<${Modal} title=${head} wide onClose=${onClose}>
+    <div class="row pf-expiry" style="margin-bottom:10px">
+      <label class="row"><input type="checkbox" style="width:auto" checked=${p.track_expiry} disabled=${p.id && p.stock > 0} onChange=${set('track_expiry')} /><b>Quản lý hạn sử dụng (theo lô)</b></label>
+      ${p.track_expiry && !p.id && html`<span class="muted small">Hàng có hạn sử dụng: nhập tồn kho qua mục Nhập kho (ghi số lô, HSD).</span>`}
+      ${p.id && p.stock > 0 && html`<span class="muted small">Đang có tồn kho nên không đổi được.</span>`}
+    </div>
     <div class="grid g3">
       <${Field} label="Mã SKU * (quét mã vạch)"><${ScanInput} title="Quét mã vạch làm mã SKU" value=${p.sku}
         onChange=${(v) => {
@@ -386,14 +406,23 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
         }}
         onScanned=${(code) => warnIfCodeUsed(code, p.id)} onGenerate=${genCode} /><//>
       <${Field} label="Tên sản phẩm *"><div class="row" style="gap:6px;flex-wrap:nowrap"><input class="grow" value=${p.name} onInput=${set('name')} />
-        <${NameFromPhoto} image=${p.image_url} onResult=${(r) => setP((o) => ({ ...o, name: r.name || o.name, brand: r.brand && (!String(o.brand || '').trim() || r.replaceBrand) ? r.brand : o.brand }))} /></div><//>
+        <${NameFromPhoto} image=${p.image_url} cats=${cats} onResult=${(r) => setP((o) => ({ ...o, name: r.name || o.name,
+          brand: r.brand && !String(o.brand || '').trim() ? r.brand : o.brand,
+          category_id: r.category_id && !o.category_id ? r.category_id : o.category_id }))} /></div><//>
       <${Field} label="Thương hiệu"><input value=${p.brand} onInput=${set('brand')} /><//>
       <${Field} label="Danh mục"><${CategorySelect} cats=${cats} value=${p.category_id} onChange=${(v) => setP((o) => ({ ...o, category_id: v }))} /><//>
-      <${Field} label="Dung tích / màu"><input value=${p.variant} onInput=${set('variant')} /><//>
       <${Field} label="Đơn vị tính gốc (đơn vị nhỏ nhất) *"><${UnitInput} value=${baseUnit?.unit_name ?? p.unit}
         onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, unit_name: v } : u))} /><//>
-      <${Field} label=${'Giá bán' + (baseUnit?.unit_name ? ' / ' + baseUnit.unit_name : '') + ' *'}><${MoneyInput} value=${baseUnit?.sale_price || 0}
-        onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, sale_price: v } : u))} placeholder="Nhập giá bán" /><//>
+      <div class="pf-pair">
+        <${Field} label="Dung tích / khối lượng"><input placeholder="VD: 50ml, 100g" value=${vCap} onInput=${(e) => setVCap(e.target.value)} /><//>
+        <${Field} label="Màu / mã màu"><input placeholder="VD: Đỏ cam 02" value=${vColor} onInput=${(e) => setVColor(e.target.value)} /><//>
+      </div>
+      <div class="pf-pair">
+        <${Field} label=${'Giá bán' + (baseUnit?.unit_name ? ' / ' + baseUnit.unit_name : '') + ' *'}><${MoneyInput} value=${baseUnit?.sale_price || 0}
+          onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, sale_price: v } : u))} placeholder="Nhập giá bán" /><//>
+        <${Field} label=${'Giá vốn' + (baseUnit?.unit_name ? ' / ' + baseUnit.unit_name : '')}><${MoneyInput} value=${baseUnit?.cost_price || 0}
+          onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, cost_price: v } : u))} placeholder="Nhập giá vốn" /><//>
+      </div>
       <${Field} label="Mã vạch đơn vị gốc"><${ScanInput} title="Quét mã vạch đơn vị gốc" value=${units.find((u) => u.is_base)?.barcode || p.barcode}
         onChange=${(v) => setUnits((us) => us.map((u) => u.is_base ? { ...u, barcode: v } : u))} onScanned=${(code) => warnIfCodeUsed(code, p.id)} onGenerate=${genCode} /><//>
       <${Field} label="Xuất xứ"><input value=${p.origin} onInput=${set('origin')} /><//>
@@ -443,10 +472,8 @@ export function ProductForm({ initial, cats, existingUnits = [], onClose, onSave
     </div>
     <${Field} label="Mô tả"><textarea rows="2" value=${p.description} onInput=${set('description')}></textarea><//>
     <div class="row" style="margin-top:10px">
-      <label class="row"><input type="checkbox" style="width:auto" checked=${p.track_expiry} disabled=${p.id && p.stock > 0} onChange=${set('track_expiry')} />Quản lý hạn sử dụng (theo lô)</label>
       <label class="row"><input type="checkbox" style="width:auto" checked=${p.active} onChange=${set('active')} />Đang kinh doanh</label>
       <div class="grow"></div><button class="ghost" onClick=${onClose}>Hủy</button><button disabled=${saving || uploading} onClick=${save}>${saving ? 'Đang lưu…' : 'Lưu'}</button></div>
-    ${p.track_expiry && !p.id && html`<div class="muted small">Hàng có hạn sử dụng: nhập tồn kho qua mục Nhập kho (ghi số lô, HSD).</div>`}
   <//>`
 }
 
